@@ -1,0 +1,51 @@
+name: Bug report
+description: Something the crates do wrong, or does not do at all.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: The smallest Rust code that shows the problem.
+      render: rust
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: rust-samp version, rustc version, server (SA-MP or open.mp) and operating system.
+      placeholder: "3.0.0, rustc 1.100.0, open.mp 1.4, Linux x64"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Server log
+      description: The relevant lines, with passwords and keys removed.
+      render: text
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of rust-samp it is about.
+      options:
+        - "SDK (samp-sdk)"
+        - "Macros (samp-codegen)"
+        - "Plugin API (samp)"
+        - "Examples"
+        - "Fuzzing"
+        - "Build and tooling (xtask)"
+        - "Not sure / general"
+    validations:
+      required: false

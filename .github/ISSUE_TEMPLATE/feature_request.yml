@@ -1,0 +1,35 @@
+name: Feature request
+description: Something the crates should be able to do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation first, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What it could look like
+      description: A sketch of the call, if you have one in mind.
+      render: rust
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of rust-samp it is about.
+      options:
+        - "SDK (samp-sdk)"
+        - "Macros (samp-codegen)"
+        - "Plugin API (samp)"
+        - "Examples"
+        - "Fuzzing"
+        - "Build and tooling (xtask)"
+        - "Not sure / general"
+    validations:
+      required: false

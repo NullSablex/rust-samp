@@ -1,0 +1,268 @@
+{
+  "$comment": "Read by .github/labeler.py; a push here syncs the labels.",
+  "labels": [
+    {
+      "name": "bug",
+      "color": "d73a4a",
+      "description": "Something does not work as documented",
+      "aliases": [
+        "fix"
+      ]
+    },
+    {
+      "name": "enhancement",
+      "color": "a2eeef",
+      "description": "New feature or improvement",
+      "aliases": [
+        "feat"
+      ]
+    },
+    {
+      "name": "documentation",
+      "color": "0075ca",
+      "description": "Documentation",
+      "aliases": [
+        "docs"
+      ]
+    },
+    {
+      "name": "dependencies",
+      "color": "0366d6",
+      "description": "Dependency or toolchain update",
+      "aliases": [
+        "deps"
+      ]
+    },
+    {
+      "name": "security",
+      "color": "b60205",
+      "description": "Security advisory or fix"
+    },
+    {
+      "name": "breaking",
+      "color": "d93f0b",
+      "description": "Breaking change",
+      "aliases": [
+        "major"
+      ]
+    },
+    {
+      "name": "ci",
+      "color": "1d76db",
+      "description": "CI, workflows and repository automation"
+    },
+    {
+      "name": "build",
+      "color": "c5def5",
+      "description": "Build, packaging and release scripts"
+    },
+    {
+      "name": "refactor",
+      "color": "fbca04",
+      "description": "Refactor without behavior change"
+    },
+    {
+      "name": "performance",
+      "color": "f9d0c4",
+      "description": "Performance",
+      "aliases": [
+        "perf"
+      ]
+    },
+    {
+      "name": "tests",
+      "color": "bfd4f2",
+      "description": "Tests",
+      "aliases": [
+        "test"
+      ]
+    },
+    {
+      "name": "chore",
+      "color": "fef2c0",
+      "description": "Internal maintenance"
+    },
+    {
+      "name": "triage",
+      "color": "ededed",
+      "description": "Waiting for a maintainer to look at it"
+    },
+    {
+      "name": "area: sdk",
+      "color": "5319e7",
+      "description": "Area: SDK (samp-sdk)"
+    },
+    {
+      "name": "area: codegen",
+      "color": "5319e7",
+      "description": "Area: Macros (samp-codegen)"
+    },
+    {
+      "name": "area: samp",
+      "color": "5319e7",
+      "description": "Area: Plugin API (samp)"
+    },
+    {
+      "name": "area: examples",
+      "color": "5319e7",
+      "description": "Area: Examples"
+    },
+    {
+      "name": "area: fuzz",
+      "color": "5319e7",
+      "description": "Area: Fuzzing"
+    },
+    {
+      "name": "area: tooling",
+      "color": "5319e7",
+      "description": "Area: Build and tooling (xtask)"
+    }
+  ],
+  "types": {
+    "feat": "enhancement",
+    "fix": "bug",
+    "docs": "documentation",
+    "ci": "ci",
+    "build": "build",
+    "refactor": "refactor",
+    "perf": "performance",
+    "test": "tests",
+    "chore": "chore",
+    "style": "chore",
+    "revert": "chore"
+  },
+  "rules": [
+    {
+      "labels": [
+        "security",
+        "dependencies"
+      ],
+      "title": [
+        "^(RUSTSEC|GHSA|CVE)-"
+      ]
+    },
+    {
+      "labels": [
+        "documentation"
+      ],
+      "paths": [
+        "^docs/",
+        "\\.md$",
+        "^zensical\\.toml$",
+        "^requirements-docs\\.txt$"
+      ]
+    },
+    {
+      "labels": [
+        "ci"
+      ],
+      "paths": [
+        "^\\.github/"
+      ]
+    },
+    {
+      "labels": [
+        "dependencies"
+      ],
+      "paths": [
+        "(^|/)Cargo\\.lock$",
+        "(^|/)package-lock\\.json$",
+        "^requirements-docs\\.txt$",
+        "^rust-toolchain\\.toml$"
+      ]
+    },
+    {
+      "labels": [
+        "tests"
+      ],
+      "paths": [
+        "(^|/)tests?/",
+        "(^|/)tests?\\.rs$",
+        "\\.test\\.ts$"
+      ]
+    }
+  ],
+  "area_question": [
+    "Area"
+  ],
+  "areas": [
+    {
+      "label": "area: sdk",
+      "options": [
+        "SDK (samp-sdk)"
+      ],
+      "paths": [
+        "^crates/samp-sdk/"
+      ],
+      "keywords": [
+        "\\bsdk\\b",
+        "\\bamx\\b"
+      ]
+    },
+    {
+      "label": "area: codegen",
+      "options": [
+        "Macros (samp-codegen)"
+      ],
+      "paths": [
+        "^crates/samp-codegen/"
+      ],
+      "keywords": [
+        "\\bmacro",
+        "codegen",
+        "#\\[native"
+      ]
+    },
+    {
+      "label": "area: samp",
+      "options": [
+        "Plugin API (samp)"
+      ],
+      "paths": [
+        "^crates/samp/"
+      ],
+      "keywords": [
+        "\\bplugin\\b",
+        "open\\.?mp",
+        "\\bomp\\b"
+      ]
+    },
+    {
+      "label": "area: examples",
+      "options": [
+        "Examples"
+      ],
+      "paths": [
+        "^examples/"
+      ],
+      "keywords": [
+        "\\bexample"
+      ]
+    },
+    {
+      "label": "area: fuzz",
+      "options": [
+        "Fuzzing"
+      ],
+      "paths": [
+        "^fuzz/"
+      ],
+      "keywords": [
+        "\\bfuzz"
+      ]
+    },
+    {
+      "label": "area: tooling",
+      "options": [
+        "Build and tooling (xtask)"
+      ],
+      "paths": [
+        "^xtask/",
+        "^scripts/"
+      ],
+      "keywords": [
+        "\\bxtask\\b"
+      ]
+    }
+  ]
+}
