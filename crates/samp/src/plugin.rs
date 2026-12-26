@@ -558,14 +558,14 @@ pub fn convert_return_value<T: AmxCell<'static>>(value: T) -> i32 {
 #[must_use]
 pub fn pawn_include() -> String {
     let rt = Runtime::get();
-    render_include(rt.plugin_name(), rt.native_decls())
+    render_include(rt.plugin_name(), &rt.native_decls())
 }
 
 /// The Pawn declaration of every registered native, as `#[native]` derived it.
 ///
 /// A `raw` native appears commented out, its arity not being in the signature.
 pub(crate) fn native_decls() -> Vec<&'static str> {
-    Runtime::get().native_decls().to_vec()
+    Runtime::get().native_decls()
 }
 
 /// Renders the include from a name and a list of declarations.

@@ -98,10 +98,10 @@ struct RuntimeInner {
     /// Tick handler (heap allocated). Released in the timer's `free` callback.
     #[cfg(not(feature = "samp-only"))]
     omp_tick_handler: Option<NonNull<TimerTimeOutHandler>>,
-    /// Boxed so a `&Amx` handed out by [`crate::amx::get`] survives the list
-    /// growing: a public called through it may load another script, and a
-    /// reallocation would leave the reference dangling.
-    amx_list: Vec<(AmxIdent, Box<Amx>)>,
+    /// Leaked, so a `&Amx` handed out by [`crate::amx::get`] stays valid
+    /// however the list changes: a public called through it may load or
+    /// unload scripts. Eight bytes per script load, never reclaimed.
+    amx_list: Vec<(AmxIdent, &'static Amx)>,
     /// `#[event]` handlers registered at init via `register_events`. Empty when
     /// the plugin uses no events — the `amx_Exec` detour is then never installed.
     events: Vec<EventInfo>,
@@ -122,6 +122,8 @@ struct RuntimeInner {
 
 pub struct Runtime {
     inner: UnsafeCell<RuntimeInner>,
+    /// Set while [`Runtime::with`] runs, to catch re-entry in debug builds.
+    busy: std::cell::Cell<bool>,
 }
 
 // SAFETY: SA-MP and Open Multiplayer servers are single-threaded — every access to the
@@ -136,10 +138,18 @@ impl Runtime {
     /// # Safety
     /// Single-threaded server — concurrency does not happen. `UnsafeCell` is
     /// the canonical Rust path for shared mutation in this regime.
+    ///
+    /// The `&mut` lives only inside `f`, so two of them never overlap — which
+    /// handing one out from `&self` could not guarantee. `f` must not call back
+    /// into the `Runtime`; `busy` catches it in debug builds.
     #[inline]
-    #[allow(clippy::mut_from_ref)]
-    fn inner(&self) -> &mut RuntimeInner {
-        unsafe { &mut *self.inner.get() }
+    fn with<R>(&self, f: impl FnOnce(&mut RuntimeInner) -> R) -> R {
+        debug_assert!(!self.busy.replace(true), "re-entered Runtime::with");
+        // SAFETY: single-threaded (see above), and no other `&mut` is alive:
+        // every access goes through here and `f` does not re-enter.
+        let result = f(unsafe { &mut *self.inner.get() });
+        self.busy.set(false);
+        result
     }
 
     pub fn initialize() -> &'static Runtime {
@@ -181,6 +191,7 @@ impl Runtime {
 
         let rt = Runtime {
             inner: UnsafeCell::new(inner),
+            busy: std::cell::Cell::new(false),
         };
 
         let boxed = Box::new(rt);
@@ -191,7 +202,7 @@ impl Runtime {
     }
 
     pub fn post_initialize(&self) {
-        if !self.inner().logger_enabled {
+        if !self.with(|inner| inner.logger_enabled) {
             return;
         }
 
@@ -201,25 +212,25 @@ impl Runtime {
 
     #[inline]
     pub fn amx_exports(&self) -> usize {
-        let inner = self.inner();
+        let (server_exports, omp_exports) = self.with(|inner| {
+            #[cfg(not(feature = "samp-only"))]
+            let omp = inner.omp_amx_exports;
+            #[cfg(feature = "samp-only")]
+            let omp: Option<usize> = None;
+            (inner.server_exports, omp)
+        });
 
         // Native Open Multiplayer mode: exports obtained via IPawnComponent::getAmxFunctions()
-        #[cfg(not(feature = "samp-only"))]
-        if let Some(exports) = inner.omp_amx_exports {
+        if let Some(exports) = omp_exports {
             return exports;
         }
 
         // SA-MP mode: exports obtained via server_data passed in Load()
-        if inner.server_exports.is_null() {
+        if server_exports.is_null() {
             // Native Open Multiplayer without an AMX table available (on_init failed or has not been called yet).
             return 0;
         }
-        unsafe {
-            inner
-                .server_exports
-                .offset(ServerData::AmxExports.into())
-                .read()
-        }
+        unsafe { server_exports.offset(ServerData::AmxExports.into()).read() }
     }
 
     /// The server's `logprintf`, when there is one.
@@ -241,13 +252,12 @@ impl Runtime {
     }
 
     pub fn try_logger(&self) -> Option<Logprintf> {
-        let inner = self.inner();
-        if inner.server_exports.is_null() {
+        let server_exports = self.with(|inner| inner.server_exports);
+        if server_exports.is_null() {
             return None;
         }
         Some(unsafe {
-            inner
-                .server_exports
+            server_exports
                 .offset(ServerData::Logprintf.into())
                 .cast::<Logprintf>()
                 .read()
@@ -255,7 +265,7 @@ impl Runtime {
     }
 
     pub fn disable_default_logger(&self) {
-        self.inner().logger_enabled = false;
+        self.with(|inner| inner.logger_enabled = false);
     }
 
     /// Default SDK log routing:
@@ -306,7 +316,7 @@ impl Runtime {
     /// there is no channel that uses `LogLevel`. In pure `samp-only` use `log()`.
     #[cfg(not(feature = "samp-only"))]
     pub fn log_level<T: std::fmt::Display>(&self, level: samp_sdk::omp::LogLevel, message: T) {
-        if self.inner().server_exports.is_null() {
+        if self.with(|inner| inner.server_exports.is_null()) {
             if let Some(core) = self.omp_core() {
                 let msg = format!("{message}");
                 if unsafe { samp_sdk::omp::core_log_ln_u8(core, level, &msg) } {
@@ -324,25 +334,42 @@ impl Runtime {
     ///
     /// Push on `Vec` always succeeds (until OOM); the freshly pushed slot always
     /// exists — hence the return by value without `Option`.
-    pub fn insert_amx(&self, amx: *mut AMX) -> &Amx {
-        let inner = self.inner();
+    pub fn insert_amx(&self, amx: *mut AMX) -> &'static Amx {
         let ident = AmxIdent::from(amx);
-        let amx = Amx::new(amx, self.amx_exports());
-
-        inner.amx_list.push((ident, Box::new(amx)));
-        &inner
-            .amx_list
-            .last()
-            .expect("Vec::last() after push() always returns Some")
-            .1
+        let amx: &'static Amx = Box::leak(Box::new(Amx::new(amx, self.amx_exports())));
+        self.with(|inner| inner.amx_list.push((ident, amx)));
+        amx
     }
 
-    pub fn remove_amx(&self, amx: *mut AMX) -> Option<Amx> {
-        let list = &mut self.inner().amx_list;
+    pub fn remove_amx(&self, amx: *mut AMX) -> Option<&'static Amx> {
         let ident = AmxIdent::from(amx);
-        list.iter()
-            .position(|(k, _)| *k == ident)
-            .map(|pos| *list.swap_remove(pos).1)
+        self.with(|inner| {
+            let list = &mut inner.amx_list;
+            list.iter()
+                .position(|(k, _)| *k == ident)
+                .map(|pos| list.swap_remove(pos).1)
+        })
+    }
+
+    /// The registered script with this identity.
+    pub fn find_amx(&self, ident: AmxIdent) -> Option<&'static Amx> {
+        self.with(|inner| {
+            inner
+                .amx_list
+                .iter()
+                .find(|(k, _)| *k == ident)
+                .map(|(_, amx)| *amx)
+        })
+    }
+
+    /// Identities of the registered scripts, in load order.
+    pub fn amx_idents(&self) -> Vec<AmxIdent> {
+        self.with(|inner| inner.amx_list.iter().map(|(k, _)| *k).collect())
+    }
+
+    /// How many scripts are registered.
+    pub fn amx_count(&self) -> usize {
+        self.with(|inner| inner.amx_list.len())
     }
 
     pub fn supports(&self) -> Supports {
@@ -355,35 +382,31 @@ impl Runtime {
         supports
     }
 
-    #[inline]
-    pub fn amx_list(&self) -> &[(AmxIdent, Box<Amx>)] {
-        &self.inner().amx_list
-    }
-
     pub fn set_plugin<T>(&self, plugin: T)
     where
         T: SampPlugin + 'static,
     {
         let boxed = Box::new(plugin);
-        let inner = self.inner();
-        inner.plugin_type = Some(std::any::TypeId::of::<T>());
-        inner.plugin = NonNull::new(Box::into_raw(boxed));
+        self.with(|inner| {
+            inner.plugin_type = Some(std::any::TypeId::of::<T>());
+            inner.plugin = NonNull::new(Box::into_raw(boxed));
+        });
     }
 
     pub fn set_server_exports(&self, exports: *const usize) {
-        self.inner().server_exports = exports;
+        self.with(|inner| inner.server_exports = exports);
     }
 
     /// Stores the [`TickConfig`] requested by the plugin. Called by
     /// `samp::plugin::enable_tick` / `enable_tick_with` in the constructor.
     pub fn set_tick_config(&self, config: TickConfig) {
-        self.inner().tick_config = Some(config);
+        self.with(|inner| inner.tick_config = Some(config));
     }
 
     /// `Some` only after the plugin opted in via `enable_tick*`.
     #[inline]
     pub fn tick_config(&self) -> Option<TickConfig> {
-        self.inner().tick_config
+        self.with(|inner| inner.tick_config)
     }
 
     /// True iff the plugin opted in to the tick **and** allowed SA-MP
@@ -407,7 +430,7 @@ impl Runtime {
     /// the elapsed time since the previous one (zero on the first call).
     pub fn record_tick(&self) -> Duration {
         let now = Instant::now();
-        let prev = self.inner().last_tick_at.replace(now);
+        let prev = self.with(|inner| inner.last_tick_at.replace(now));
         prev.map_or(Duration::ZERO, |t| now.duration_since(t))
     }
 
@@ -440,12 +463,9 @@ impl Runtime {
 
     #[inline]
     pub fn plugin() -> &'static mut dyn SampPlugin {
-        let rt = Runtime::get();
-        let inner = rt.inner();
+        let plugin = Runtime::get().with(|inner| inner.plugin);
         unsafe {
-            inner
-                .plugin
-                .as_mut()
+            plugin
                 .expect("Runtime::plugin() called before set_plugin()")
                 .as_mut()
         }
@@ -458,35 +478,33 @@ impl Runtime {
     /// what [`crate::plugin::with_instance`] establishes before calling here.
     #[inline]
     pub fn plugin_as<T: SampPlugin + 'static>() -> Option<&'static mut T> {
-        let inner = Runtime::get().inner();
-        if inner.plugin_type != Some(std::any::TypeId::of::<T>()) {
+        let (plugin, plugin_type) = Runtime::get().with(|inner| (inner.plugin, inner.plugin_type));
+        if plugin_type != Some(std::any::TypeId::of::<T>()) {
             return None;
         }
-        inner
-            .plugin
-            .map(|ptr| unsafe { &mut *ptr.cast::<T>().as_ptr() })
+        plugin.map(|ptr| unsafe { &mut *ptr.cast::<T>().as_ptr() })
     }
 
     /// The name of the concrete plugin type, for a diagnostic that says which
     /// type was expected. Empty before the plugin is set.
     #[inline]
     pub fn plugin_is_set() -> bool {
-        Runtime::try_get().is_some_and(|rt| rt.inner().plugin.is_some())
+        Runtime::try_get().is_some_and(|rt| rt.with(|inner| inner.plugin.is_some()))
     }
 
     /// [`Self::plugin_cast`] without the panic, for a caller the server does not
     /// order: a native another plugin may call before this one has loaded.
     #[inline]
     pub fn try_plugin_cast<T: SampPlugin>() -> Option<NonNull<T>> {
-        Runtime::try_get()?.inner().plugin.map(NonNull::cast)
+        Runtime::try_get()?
+            .with(|inner| inner.plugin)
+            .map(NonNull::cast)
     }
 
     #[inline]
     pub fn plugin_cast<T: SampPlugin>() -> NonNull<T> {
-        let rt = Runtime::get();
-        rt.inner()
-            .plugin
-            .as_ref()
+        Runtime::get()
+            .with(|inner| inner.plugin)
             .expect("Runtime::plugin_cast() called before set_plugin()")
             .cast()
     }
@@ -498,19 +516,19 @@ impl Runtime {
     /// Appends the `#[event]` handlers declared in `initialize_plugin!`. Called
     /// once at init (SA-MP `Load` / Open Multiplayer `ComponentEntryPoint`).
     pub fn register_events(&self, mut events: Vec<EventInfo>) {
-        self.inner().events.append(&mut events);
+        self.with(|inner| inner.events.append(&mut events));
     }
 
     /// True when at least one `#[event]` handler was registered — the gate that
     /// decides whether the `amx_Exec` detour is ever installed.
     #[inline]
     pub fn has_events(&self) -> bool {
-        !self.inner().events.is_empty()
+        self.with(|inner| !inner.events.is_empty())
     }
 
     /// Snapshot of the registered events, for per-AMX resolution.
     pub fn events_snapshot(&self) -> Vec<EventInfo> {
-        self.inner().events.clone()
+        self.with(|inner| inner.events.clone())
     }
 
     /// Stores the handlers resolved for an AMX, replacing any earlier
@@ -518,7 +536,7 @@ impl Runtime {
     pub fn set_resolved_events(&self, ident: AmxIdent, table: EventTable) {
         self.remove_resolved_events(ident);
         if !table.is_empty() {
-            self.inner().resolved_events.push((ident, table));
+            self.with(|inner| inner.resolved_events.push((ident, table)));
         }
     }
 
@@ -535,42 +553,45 @@ impl Runtime {
         ident: AmxIdent,
         index: i32,
     ) -> Option<std::rc::Rc<[crate::events::EventHandler]>> {
-        let (_, table) = self
-            .inner()
-            .resolved_events
-            .iter()
-            .find(|(owner, _)| *owner == ident)?;
-        table.get(usize::try_from(index).ok()?)?.clone()
+        let index = usize::try_from(index).ok()?;
+        self.with(|inner| {
+            let (_, table) = inner
+                .resolved_events
+                .iter()
+                .find(|(owner, _)| *owner == ident)?;
+            table.get(index)?.clone()
+        })
     }
 
     /// Drops every resolved handler bound to an AMX. Called on `on_amx_unload`,
     /// and also before re-resolving an AMX so a second `on_amx_load` for the
     /// same script cannot register duplicate handlers.
     pub fn remove_resolved_events(&self, ident: AmxIdent) {
-        self.inner()
-            .resolved_events
-            .retain(|(owner, _)| *owner != ident);
+        self.with(|inner| inner.resolved_events.retain(|(owner, _)| *owner != ident));
     }
 
     /// Marks `(amx, index)` as being dispatched. `false` when it already is —
     /// a handler re-entered the same public.
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn enter_dispatch(&self, ident: AmxIdent, index: i32) -> bool {
-        let dispatching = &mut self.inner().dispatching;
-        if dispatching.contains(&(ident, index)) {
-            return false;
-        }
-        dispatching.push((ident, index));
-        true
+        self.with(|inner| {
+            if inner.dispatching.contains(&(ident, index)) {
+                return false;
+            }
+            inner.dispatching.push((ident, index));
+            true
+        })
     }
 
     /// Ends the dispatch [`enter_dispatch`](Self::enter_dispatch) began.
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     pub fn leave_dispatch(&self, ident: AmxIdent, index: i32) {
-        let dispatching = &mut self.inner().dispatching;
-        if let Some(at) = dispatching.iter().rposition(|key| *key == (ident, index)) {
-            dispatching.remove(at);
-        }
+        self.with(|inner| {
+            let dispatching = &mut inner.dispatching;
+            if let Some(at) = dispatching.iter().rposition(|key| *key == (ident, index)) {
+                dispatching.remove(at);
+            }
+        });
     }
 }
 
@@ -583,35 +604,34 @@ impl Runtime {
 impl Runtime {
     /// Sets the AMX function table obtained from `IPawnComponent` (native Open Multiplayer mode).
     pub fn set_omp_amx_exports(&self, exports: usize) {
-        self.inner().omp_amx_exports = Some(exports);
+        self.with(|inner| inner.omp_amx_exports = Some(exports));
     }
 
     /// Indicates whether we already have `getAmxFunctions()` stored — that is, whether `on_ready`
     /// has already been called and native registration can proceed immediately.
     pub fn omp_has_amx_exports(&self) -> bool {
-        self.inner().omp_amx_exports.is_some()
+        self.with(|inner| inner.omp_amx_exports.is_some())
     }
 
     /// Stores the `ICore*` pointer received in `onLoad` (native Open Multiplayer mode).
     pub fn set_omp_core(&self, core: *mut ICore) {
-        self.inner().omp_core = NonNull::new(core);
+        self.with(|inner| inner.omp_core = NonNull::new(core));
     }
 
     /// Returns the Open Multiplayer server's `ICore*` pointer, if available.
     pub fn omp_core(&self) -> Option<*mut ICore> {
-        self.inner().omp_core.map(std::ptr::NonNull::as_ptr)
+        self.with(|inner| inner.omp_core).map(NonNull::as_ptr)
     }
 
     /// Stores the component list received in `onInit` (native Open Multiplayer mode).
     pub fn set_omp_component_list(&self, list: *mut ServerComponentList) {
-        self.inner().omp_component_list = NonNull::new(list);
+        self.with(|inner| inner.omp_component_list = NonNull::new(list));
     }
 
     /// Returns the server's component list, if already received in `onInit`.
     pub fn omp_component_list(&self) -> Option<*mut ServerComponentList> {
-        self.inner()
-            .omp_component_list
-            .map(std::ptr::NonNull::as_ptr)
+        self.with(|inner| inner.omp_component_list)
+            .map(NonNull::as_ptr)
     }
 
     /// Looks up a component in the Open Multiplayer server list by UID.
@@ -621,24 +641,22 @@ impl Runtime {
         &self,
         uid: samp_sdk::omp::types::UID,
     ) -> Option<*mut ServerComponent> {
-        let list = self.inner().omp_component_list?.as_ptr();
+        let list = self.with(|inner| inner.omp_component_list)?.as_ptr();
         let ptr = unsafe { samp_sdk::omp::server::query_component(list, uid) };
         if ptr.is_null() { None } else { Some(ptr) }
     }
 
     /// Stores the Pawn event handler (keeps it alive for as long as the plugin exists).
     pub fn set_pawn_event_handler(&self, handler: *mut PawnEventHandler) {
-        self.inner().pawn_event_handler = NonNull::new(handler);
+        self.with(|inner| inner.pawn_event_handler = NonNull::new(handler));
     }
 
     /// Removes and returns the stored Pawn event handler, or `None` if there was none.
     ///
     /// Used in `omp_cleanup` to unregister the handler from the dispatcher before shutdown.
     pub fn take_pawn_event_handler(&self) -> Option<*mut PawnEventHandler> {
-        self.inner()
-            .pawn_event_handler
-            .take()
-            .map(std::ptr::NonNull::as_ptr)
+        self.with(|inner| inner.pawn_event_handler.take())
+            .map(NonNull::as_ptr)
     }
 
     /// Stores the list of natives to register on the AMX in native Open Multiplayer mode.
@@ -646,46 +664,44 @@ impl Runtime {
     /// Called by the generated `ComponentEntryPoint` before registering the `PawnEventHandler`,
     /// ensuring natives are available when `pawn_on_amx_load` fires.
     pub fn set_omp_natives(&self, natives: Vec<AMX_NATIVE_INFO>) {
-        self.inner().omp_natives = natives;
+        self.with(|inner| inner.omp_natives = natives);
     }
 
     /// Returns the list of natives to register on the AMX in native Open Multiplayer mode.
-    pub fn omp_natives(&self) -> &[AMX_NATIVE_INFO] {
-        &self.inner().omp_natives
+    pub fn omp_natives(&self) -> Vec<AMX_NATIVE_INFO> {
+        self.with(|inner| inner.omp_natives.clone())
     }
 
     /// Enqueues an AMX that arrived via `on_amx_load` before `on_ready`.
     /// It will be processed when `on_ready` stores the `fn_table`.
     pub fn enqueue_pending_amx(&self, amx: *mut AMX) {
-        self.inner().omp_pending_amx.push(amx);
+        self.with(|inner| inner.omp_pending_amx.push(amx));
     }
 
     /// Drains the pending AMX queue. Called in `on_ready` after `set_omp_amx_exports`.
     pub fn take_pending_amx(&self) -> Vec<*mut AMX> {
-        std::mem::take(&mut self.inner().omp_pending_amx)
+        self.with(|inner| std::mem::take(&mut inner.omp_pending_amx))
     }
 
     /// Stores references to the timer/handler created in `on_ready` for the tick abstraction.
     pub fn set_omp_tick(&self, timer: *mut ITimer, handler: *mut TimerTimeOutHandler) {
-        self.inner().omp_tick_timer = NonNull::new(timer);
-        self.inner().omp_tick_handler = NonNull::new(handler);
+        self.with(|inner| {
+            inner.omp_tick_timer = NonNull::new(timer);
+            inner.omp_tick_handler = NonNull::new(handler);
+        });
     }
 
     /// Returns and clears the timer pointer (for `kill` on shutdown).
     pub fn take_omp_tick_timer(&self) -> Option<*mut ITimer> {
-        self.inner()
-            .omp_tick_timer
-            .take()
-            .map(std::ptr::NonNull::as_ptr)
+        self.with(|inner| inner.omp_tick_timer.take())
+            .map(NonNull::as_ptr)
     }
 
     /// Returns and clears the timer handler (in case the `free` callback does not fire and
     /// we need to release manually).
     pub fn take_omp_tick_handler(&self) -> Option<*mut TimerTimeOutHandler> {
-        self.inner()
-            .omp_tick_handler
-            .take()
-            .map(std::ptr::NonNull::as_ptr)
+        self.with(|inner| inner.omp_tick_handler.take())
+            .map(NonNull::as_ptr)
     }
 }
 
@@ -698,50 +714,51 @@ impl Runtime {
     /// Stores the plugin crate name and the Pawn declaration of each native,
     /// for writing the `.inc`.
     pub fn set_native_decls(&self, plugin_name: &'static str, decls: Vec<&'static str>) {
-        let inner = self.inner();
-        inner.plugin_name = plugin_name;
-        inner.native_decls = decls;
+        self.with(|inner| {
+            inner.plugin_name = plugin_name;
+            inner.native_decls = decls;
+        });
     }
 
     /// Name of the plugin crate.
     #[must_use]
     pub fn plugin_name(&self) -> &'static str {
-        self.inner().plugin_name
+        self.with(|inner| inner.plugin_name)
     }
 
     /// Pawn declaration of every registered native.
     #[must_use]
     /// Version of the plugin crate, as `initialize_plugin!` recorded it.
     pub fn plugin_version(&self) -> &'static str {
-        self.inner().plugin_version
+        self.with(|inner| inner.plugin_version)
     }
 
     /// The Pawn callbacks the plugin declared it calls.
-    pub fn callback_decls(&self) -> &[&'static str] {
-        &self.inner().callback_decls
+    pub fn callback_decls(&self) -> Vec<&'static str> {
+        self.with(|inner| inner.callback_decls.clone())
     }
 
     /// Doc comment of each native, aligned with [`Self::native_decls`].
-    pub fn native_docs(&self) -> &[&'static str] {
-        &self.inner().native_docs
+    pub fn native_docs(&self) -> Vec<&'static str> {
+        self.with(|inner| inner.native_docs.clone())
     }
 
     /// Records those docs. Called once from the entry points.
     pub fn set_native_docs(&self, docs: Vec<&'static str>) {
-        self.inner().native_docs = docs;
+        self.with(|inner| inner.native_docs = docs);
     }
 
     /// Records those callbacks. Called once from the entry points.
     pub fn set_callback_decls(&self, decls: Vec<&'static str>) {
-        self.inner().callback_decls = decls;
+        self.with(|inner| inner.callback_decls = decls);
     }
 
     /// Records the plugin crate's version. Called once from the entry points.
     pub fn set_plugin_version(&self, version: &'static str) {
-        self.inner().plugin_version = version;
+        self.with(|inner| inner.plugin_version = version);
     }
 
-    pub fn native_decls(&self) -> &[&'static str] {
-        &self.inner().native_decls
+    pub fn native_decls(&self) -> Vec<&'static str> {
+        self.with(|inner| inner.native_decls.clone())
     }
 }

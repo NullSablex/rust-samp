@@ -410,7 +410,7 @@ pub fn compare_with(include_source: &str, decls: &[&str]) -> Vec<Divergence> {
     findings.extend(missing_forwards(
         &rendered,
         &crate::runtime::Runtime::try_get()
-            .map(|rt| rt.callback_decls().to_vec())
+            .map(crate::runtime::Runtime::callback_decls)
             .unwrap_or_default(),
     ));
     findings

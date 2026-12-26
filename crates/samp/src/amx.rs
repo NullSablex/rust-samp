@@ -14,11 +14,7 @@ use crate::runtime::Runtime;
 #[inline]
 #[must_use]
 pub fn get<'a>(ident: AmxIdent) -> Option<&'a Amx> {
-    let rt = Runtime::get();
-    rt.amx_list()
-        .iter()
-        .find(|(k, _)| *k == ident)
-        .map(|(_, v)| &**v)
+    Runtime::get().find_amx(ident)
 }
 
 /// Every script the server has loaded, as identities.
@@ -41,11 +37,7 @@ pub fn get<'a>(ident: AmxIdent) -> Option<&'a Amx> {
 /// ```
 #[must_use]
 pub fn loaded() -> Vec<AmxIdent> {
-    Runtime::get()
-        .amx_list()
-        .iter()
-        .map(|(ident, _)| *ident)
-        .collect()
+    Runtime::get().amx_idents()
 }
 
 /// How many scripts are loaded.
@@ -54,7 +46,7 @@ pub fn loaded() -> Vec<AmxIdent> {
 /// diagnostics native.
 #[must_use]
 pub fn count() -> usize {
-    Runtime::get().amx_list().len()
+    Runtime::get().amx_count()
 }
 
 /// Calls `name` in the first loaded script that defines it, in load order.

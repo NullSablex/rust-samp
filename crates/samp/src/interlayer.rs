@@ -104,7 +104,7 @@ fn inner_amx_load(script: *mut IPawnScript) {
     let rt = Runtime::get();
     if rt.omp_has_amx_exports() {
         let natives = rt.omp_natives();
-        amx_load(amx_ptr, natives);
+        amx_load(amx_ptr, &natives);
     } else {
         rt.enqueue_pending_amx(amx_ptr);
     }
@@ -223,7 +223,7 @@ pub fn amx_unload(amx: *mut AMX) {
     crate::events::on_amx_unload(rt, amx);
 
     if let Some(amx) = rt.remove_amx(amx) {
-        plugin.on_amx_unload(&amx);
+        plugin.on_amx_unload(amx);
     }
 }
 
@@ -437,7 +437,7 @@ pub fn omp_on_ready() {
     if rt.omp_has_amx_exports() {
         let pending = rt.take_pending_amx();
         if !pending.is_empty() {
-            let natives = rt.omp_natives().to_vec();
+            let natives = rt.omp_natives();
             for amx in pending {
                 amx_load(amx, &natives);
             }
