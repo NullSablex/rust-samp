@@ -56,6 +56,7 @@
 //! ```
 
 pub mod amx;
+pub mod callback;
 pub mod events;
 pub mod handles;
 #[doc(hidden)]
