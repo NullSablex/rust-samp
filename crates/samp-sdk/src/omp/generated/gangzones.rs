@@ -18,6 +18,8 @@ use crate::omp::*;
 slots! {
     /// `IEventDispatcher<GangZoneEventHandler> & IGangZonesComponent::getEventDispatcher()`
     SLOT_GET_EVENT_DISPATCHER: usize = 18, 16;
+    /// `IGangZone * IGangZonesComponent::create(GangZonePos)`
+    SLOT_CREATE: usize = 19, 17;
     /// `const FlatHashSet<IGangZone *> & IGangZonesComponent::getCheckingGangZones()`
     SLOT_GET_CHECKING_GANG_ZONES: usize = 20, 18;
     /// `void IGangZonesComponent::useGangZoneCheck(IGangZone &, bool)`
@@ -43,6 +45,16 @@ virtual_fns! {
     pub fn gangzones_event_dispatcher(
         component: IGangZonesComponent,
     ) -> *mut EventDispatcher<GangZoneHandler> = [0, SLOT_GET_EVENT_DISPATCHER] or std::ptr::null_mut();
+
+    /// `IGangZone * IGangZonesComponent::create(GangZonePos)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IGangZonesComponent`.
+    #[must_use]
+    pub fn gangzones_create(
+        component: IGangZonesComponent,
+        pos: GangZonePos,
+    ) -> *mut IGangZone = [0, SLOT_CREATE] or std::ptr::null_mut();
 
     /// `const FlatHashSet<IGangZone *> & IGangZonesComponent::getCheckingGangZones()`.
     ///
@@ -111,6 +123,3 @@ virtual_fns! {
         real: i32,
     ) = [0, SLOT_SET_LEGACY_ID];
 }
-
-// What the generator left out, and why.
-// skipped: `IGangZone * IGangZonesComponent::create(GangZonePos)` — covered by a hand-written wrapper under another name

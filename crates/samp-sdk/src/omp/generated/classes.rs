@@ -18,6 +18,8 @@ use crate::omp::*;
 slots! {
     /// `IEventDispatcher<ClassEventHandler> & IClassesComponent::getEventDispatcher()`
     SLOT_GET_EVENT_DISPATCHER: usize = 18, 16;
+    /// `IClass * IClassesComponent::create(int, int, Vector3, float, const WeaponSlots &)`
+    SLOT_CREATE: usize = 19, 17;
 }
 
 virtual_fns! {
@@ -29,7 +31,18 @@ virtual_fns! {
     pub fn classes_event_dispatcher(
         component: IClassesComponent,
     ) -> *mut EventDispatcher<ClassHandler> = [0, SLOT_GET_EVENT_DISPATCHER] or std::ptr::null_mut();
-}
 
-// What the generator left out, and why.
-// skipped: `IClass * IClassesComponent::create(int, int, Vector3, float, const WeaponSlots &)` — covered by a hand-written wrapper under another name
+    /// `IClass * IClassesComponent::create(int, int, Vector3, float, const WeaponSlots &)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IClassesComponent`.
+    #[must_use]
+    pub fn classes_create(
+        component: IClassesComponent,
+        skin: i32,
+        team: i32,
+        spawn: Vector3,
+        angle: f32,
+        weapons: &[WeaponSlotData; 13],
+    ) -> *mut IClass = [0, SLOT_CREATE] or std::ptr::null_mut();
+}

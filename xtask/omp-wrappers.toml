@@ -83,7 +83,6 @@ module = "actors"
 this = "component"
 impl = "ActorsComponent"
 library = "Actors"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "ICheckpointData"
@@ -151,7 +150,6 @@ module = "classes"
 this = "component"
 impl = "ClassesComponent"
 library = "Classes"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "IConsoleComponent"
@@ -271,7 +269,6 @@ module = "gangzones"
 this = "component"
 impl = "GangZonesComponent"
 library = "GangZones"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "IPlayerGangZoneData"
@@ -311,7 +308,6 @@ module = "menus"
 this = "component"
 impl = "MenusComponent"
 library = "Menus"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "INPC"
@@ -366,7 +362,6 @@ module = "objects"
 this = "component"
 impl = "ObjectComponent"
 library = "Objects"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "IPlayerObjectData"
@@ -398,7 +393,6 @@ module = "pickups"
 this = "component"
 impl = "PickupsComponent"
 library = "Pickups"
-skip = ["create"]  # hand-written as create_*
 
 [[interface]]
 class = "IPlayerPickupData"

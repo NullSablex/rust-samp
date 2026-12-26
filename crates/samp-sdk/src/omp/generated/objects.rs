@@ -22,6 +22,8 @@ slots! {
     SLOT_SET_DEFAULT_CAMERA_COLLISION: usize = 19, 17;
     /// `bool IObjectsComponent::getDefaultCameraCollision()`
     SLOT_GET_DEFAULT_CAMERA_COLLISION: usize = 20, 18;
+    /// `IObject * IObjectsComponent::create(int, Vector3, Vector3, float)`
+    SLOT_CREATE: usize = 21, 19;
 }
 
 virtual_fns! {
@@ -51,7 +53,17 @@ virtual_fns! {
     pub fn objects_default_camera_collision(
         component: IObjectsComponent,
     ) -> bool = [0, SLOT_GET_DEFAULT_CAMERA_COLLISION] or false;
-}
 
-// What the generator left out, and why.
-// skipped: `IObject * IObjectsComponent::create(int, Vector3, Vector3, float)` — covered by a hand-written wrapper under another name
+    /// `IObject * IObjectsComponent::create(int, Vector3, Vector3, float)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IObjectsComponent`.
+    #[must_use]
+    pub fn objects_create(
+        component: IObjectsComponent,
+        model_id: i32,
+        position: Vector3,
+        rotation: Vector3,
+        draw_dist: f32,
+    ) -> *mut IObject = [0, SLOT_CREATE] or std::ptr::null_mut();
+}

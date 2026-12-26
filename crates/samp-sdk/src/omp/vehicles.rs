@@ -5,22 +5,11 @@
 //! `IVehicle` answers for its own model and health, and — through the `IEntity`
 //! subobject it carries, exactly like a player — for its position.
 //!
-//! ## Slots, per ABI
-//!
-//! | Method | Itanium | MSVC |
-//! | ------ | :-----: | :--: |
-//! | `IVehiclesComponent::create(bool, int, Vector3, …)` | 19 | **18** |
-//! | `IVehiclesComponent::getEventDispatcher` | 21 | 19 |
-//! | `IVehicle::setColour` | 11 | 10 |
-//! | `IVehicle::setHealth` | 13 | 12 |
-//! | `IVehicle::getHealth` | 14 | 13 |
-//! | `IVehicle::getModel` | 57 | 56 |
-//!
-//! `create` is overloaded — the other one takes a `VehicleSpawnData` — so MSVC
-//! emits the pair in reverse: the eight-argument overload the SDK calls lands
-//! at [18] there, with [17] holding the other one. That is the same trap the
-//! timer component sprang in v3.5.0, and `cargo xtask vtable` reports it
-//! without anyone having to remember the rule.
+//! The vehicle methods themselves are generated from the headers (see
+//! [`generated::vehicle`](super::generated::vehicle)), with their slots proved
+//! against the official binaries by `cargo xtask check-abi --generated`. What
+//! is left here is the event handler, written by hand, and the friendlier
+//! fronts: [`create_vehicle`] takes the respawn delay as plain seconds.
 
 use super::component_api::ComponentInterface;
 use super::players::{ENTITY_OFFSET, SLOT_ENTITY_GET_POSITION};
@@ -31,12 +20,13 @@ use super::vtable::{call_vtable, opaque, slots, virtual_fns};
 /// UID of the Open Multiplayer `Vehicles` component.
 pub const VEHICLES_COMPONENT_UID: UID = 0x3f1f_62ee_9e22_ab19;
 
+// Generated from the headers and proved by `check-abi`; re-exported so the
+// `omp::vehicles::` paths keep working.
+pub use super::generated::vehicle::{
+    vehicle_health, vehicle_model, vehicle_set_colour, vehicle_set_health,
+};
+
 slots! {
-    SLOT_CREATE_VEHICLE: usize = 19, 18;
-    SLOT_VEHICLE_SET_COLOUR: usize = 11, 10;
-    SLOT_VEHICLE_SET_HEALTH: usize = 13, 12;
-    SLOT_VEHICLE_GET_HEALTH: usize = 14, 13;
-    SLOT_VEHICLE_GET_MODEL: usize = 57, 56;
     /// Slot of `IVehiclesComponent::getEventDispatcher()`.
     SLOT_VEHICLE_DISPATCHER: usize = 21, 19;
     /// Offset of the `IReadOnlyPool<IVehicle>` subobject inside the component.
@@ -179,7 +169,7 @@ virtual_fns! {
     /// `IEntity::getID()` for a vehicle — the id Pawn scripts use.
     ///
     /// # Safety
-    /// See [`vehicle_model`].
+    /// `vehicle` must be a live `IVehicle`.
     #[must_use]
     pub fn vehicle_id(vehicle: IVehicle) -> i32 = [ENTITY_OFFSET, super::players::SLOT_ENTITY_GET_ID] or -1;
 }
@@ -224,42 +214,22 @@ pub unsafe fn create_vehicle(
     respawn_delay_secs: i64,
     siren: bool,
 ) -> *mut IVehicle {
-    call_vtable!(
-        component.cast::<u8>(),
-        0,
-        SLOT_CREATE_VEHICLE,
-        (bool, i32, Vector3, f32, i32, i32, i64, bool) -> *mut IVehicle,
-        (false, model, position, z_angle, colour1, colour2, respawn_delay_secs, siren),
-        std::ptr::null_mut()
-    )
+    unsafe {
+        super::generated::vehicles::vehicles_create(
+            component,
+            false,
+            model,
+            position,
+            z_angle,
+            colour1,
+            colour2,
+            super::types::Seconds(respawn_delay_secs),
+            siren,
+        )
+    }
 }
 
 virtual_fns! {
-    /// `IVehicle::getModel()`.
-    ///
-    /// # Safety
-    /// `vehicle` must come from [`create_vehicle`] and still exist.
-    #[must_use]
-    pub fn vehicle_model(vehicle: IVehicle) -> i32 = [0, SLOT_VEHICLE_GET_MODEL] or 0;
-
-    /// `IVehicle::getHealth()`.
-    ///
-    /// # Safety
-    /// See [`vehicle_model`].
-    #[must_use]
-    pub fn vehicle_health(vehicle: IVehicle) -> f32 = [0, SLOT_VEHICLE_GET_HEALTH] or 0.0;
-
-    /// `IVehicle::setHealth(float)`.
-    ///
-    /// # Safety
-    /// See [`vehicle_model`].
-    pub fn vehicle_set_health(vehicle: IVehicle, health: f32) = [0, SLOT_VEHICLE_SET_HEALTH];
-
-    /// `IVehicle::setColour(int, int)`.
-    ///
-    /// # Safety
-    /// See [`vehicle_model`].
-    pub fn vehicle_set_colour(vehicle: IVehicle, colour1: i32, colour2: i32) = [0, SLOT_VEHICLE_SET_COLOUR];
 
     /// `IEntity::getPosition()` for a vehicle.
     ///
@@ -267,7 +237,7 @@ virtual_fns! {
     /// offset, so this is the player accessor with a different handle.
     ///
     /// # Safety
-    /// See [`vehicle_model`].
+    /// `vehicle` must be a live `IVehicle`.
     #[must_use]
     pub fn vehicle_position(vehicle: IVehicle) -> Vector3 = [ENTITY_OFFSET, SLOT_ENTITY_GET_POSITION] or Vector3::ZERO;
 }
@@ -286,27 +256,6 @@ mod tests {
     fn uid_matches_the_header() {
         // `VehicleComponent_UID` in `vehicles.hpp`.
         assert_eq!(VEHICLES_COMPONENT_UID, 0x3f1f_62ee_9e22_ab19);
-    }
-
-    #[test]
-    fn slots_match_what_clang_reports() {
-        // `cargo xtask vtable IVehiclesComponent` / `IVehicle`. The `create`
-        // pair is overloaded, so MSVC emits it reversed: [18] is the
-        // eight-argument overload there, [17] the `VehicleSpawnData` one.
-        #[cfg(not(target_env = "msvc"))]
-        let expected = [19, 11, 13, 14, 57];
-        #[cfg(target_env = "msvc")]
-        let expected = [18, 10, 12, 13, 56];
-        assert_eq!(
-            [
-                SLOT_CREATE_VEHICLE,
-                SLOT_VEHICLE_SET_COLOUR,
-                SLOT_VEHICLE_SET_HEALTH,
-                SLOT_VEHICLE_GET_HEALTH,
-                SLOT_VEHICLE_GET_MODEL,
-            ],
-            expected
-        );
     }
 
     #[test]

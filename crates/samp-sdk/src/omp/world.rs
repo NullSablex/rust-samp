@@ -5,14 +5,10 @@
 //! back. Position comes from the shared `IEntity` subobject, so the accessors
 //! are the same ones a player or a vehicle uses.
 //!
-//! | Method | Itanium | MSVC |
-//! | ------ | :-----: | :--: |
-//! | `IObjectsComponent::create(int, Vector3, Vector3, float)` | 21 | 19 |
-//! | `IPickupsComponent::create(int, PickupType, Vector3, uint32, bool)` | 19 | 17 |
-//!
-//! Slots from `cargo xtask vtable`; both components declare overloads (a
-//! player-scoped `create` among them), so the MSVC column is not simply one
-//! less.
+//! The `create` methods are generated from the headers, with their slots
+//! proved against the official binaries by `cargo xtask check-abi
+//! --generated`. The `create_*` functions here are those, re-exported under
+//! their old names, or fronts that take a `&str` or an SDK type.
 
 use super::component_api::ComponentInterface;
 use super::players::{
@@ -20,7 +16,7 @@ use super::players::{
 };
 use super::server::ServerComponent;
 use super::types::{Colour, GTAQuat, StringView, UID, Vector2, Vector3};
-use super::vtable::{call_vtable, opaque, slots, virtual_fns};
+use super::vtable::{opaque, virtual_fns};
 
 /// UID of the Open Multiplayer `TextDraws` component.
 pub const TEXTDRAWS_COMPONENT_UID: UID = 0x9b5d_c2b1_d15c_992a;
@@ -46,21 +42,12 @@ pub const OBJECTS_COMPONENT_UID: UID = 0x59f8_415f_72da_6160;
 /// UID of the Open Multiplayer `Pickups` component.
 pub const PICKUPS_COMPONENT_UID: UID = 0xcf30_4faa_363d_d971;
 
-slots! {
-    SLOT_CREATE_OBJECT: usize = 21, 19;
-    SLOT_CREATE_PICKUP: usize = 19, 17;
-    /// `ITextDrawsComponent::create(Vector2, StringView)` — the text overload,
-    /// which MSVC emits after the model one ([17] against [18]).
-    SLOT_CREATE_TEXTDRAW: usize = 19, 18;
-    SLOT_CREATE_GANGZONE: usize = 19, 17;
-    SLOT_CREATE_ACTOR: usize = 19, 17;
-    /// `ITextLabelsComponent::create` — the global overload. Three of them share
-    /// the name (global, per player, per vehicle), so MSVC emits the set reversed:
-    /// [18], [17], [16] against Itanium's [18], [19], [20].
-    SLOT_CREATE_TEXTLABEL: usize = 18, 18;
-    SLOT_CREATE_MENU: usize = 19, 17;
-    SLOT_CREATE_CLASS: usize = 19, 17;
-}
+// The `create` wrappers whose signature the generator writes as is. Their
+// slots come from the headers and `check-abi` proves them; the ones below that
+// take a `&str` or an SDK type are fronts for the generated function.
+pub use super::generated::actors::actors_create as create_actor;
+pub use super::generated::gangzones::gangzones_create as create_gangzone;
+pub use super::generated::objects::objects_create as create_object;
 
 /// How many weapon slots a spawn class carries (`MAX_WEAPON_SLOTS`).
 pub const MAX_WEAPON_SLOTS: usize = 13;
@@ -148,23 +135,36 @@ pub unsafe fn as_pickups_component(component: *mut ServerComponent) -> *mut IPic
     component.cast::<IPickupsComponent>()
 }
 
-virtual_fns! {
-    /// `IObjectsComponent::create(modelID, position, rotation, drawDistance)`.
-    ///
-    /// A `draw_distance` of `0.0` asks the server for its default. Returns null
-    /// when the object pool is full.
-    ///
-    /// # Safety
-    /// `component` must be a live `IObjectsComponent`.
-    #[must_use]
-    pub fn create_object(component: IObjectsComponent, model: i32, position: Vector3, rotation: Vector3, draw_distance: f32) -> *mut super::players::IObject = [0, SLOT_CREATE_OBJECT] or std::ptr::null_mut();
-
-    /// `IPickupsComponent::create(modelId, type, pos, virtualWorld, isStatic)`.
-    ///
-    /// # Safety
-    /// `component` must be a live `IPickupsComponent`.
-    #[must_use]
-    pub fn create_pickup(component: IPickupsComponent, model: i32, pickup_type: PickupType, position: Vector3, virtual_world: u32, is_static: bool) -> *mut IPickup = [0, SLOT_CREATE_PICKUP] or std::ptr::null_mut();
+/// `IPickupsComponent::create(modelId, type, pos, virtualWorld, isStatic)`.
+///
+/// A front for the generated
+/// [`pickups_create`](super::generated::pickups::pickups_create), which takes
+/// the C++ `PickupType` (`uint8_t`); `pickup_type` is truncated to it.
+///
+/// # Safety
+/// `component` must be a live `IPickupsComponent`.
+#[must_use]
+pub unsafe fn create_pickup(
+    component: *mut IPickupsComponent,
+    model: i32,
+    pickup_type: PickupType,
+    position: Vector3,
+    virtual_world: u32,
+    is_static: bool,
+) -> *mut IPickup {
+    // `PickupType` is a `uint8_t` enum in the header.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pickup_type = pickup_type as u8;
+    unsafe {
+        super::generated::pickups::pickups_create(
+            component,
+            model,
+            pickup_type,
+            position,
+            virtual_world,
+            is_static,
+        )
+    }
 }
 
 /// Casts a component handle obtained by UID into the text draws component.
@@ -218,31 +218,9 @@ pub unsafe fn create_textdraw(
     position: Vector2,
     text: &str,
 ) -> *mut ITextDraw {
-    let text = StringView::of(text);
-    call_vtable!(
-        component.cast::<u8>(),
-        0,
-        SLOT_CREATE_TEXTDRAW,
-        (Vector2, StringView) -> *mut ITextDraw,
-        (position, text),
-        std::ptr::null_mut()
-    )
-}
-
-virtual_fns! {
-    /// `IGangZonesComponent::create(pos)`.
-    ///
-    /// # Safety
-    /// `component` must be a live `IGangZonesComponent`.
-    #[must_use]
-    pub fn create_gangzone(component: IGangZonesComponent, area: GangZonePos) -> *mut IGangZone = [0, SLOT_CREATE_GANGZONE] or std::ptr::null_mut();
-
-    /// `IActorsComponent::create(skin, pos, angle)` — a static NPC-looking actor.
-    ///
-    /// # Safety
-    /// `component` must be a live `IActorsComponent`.
-    #[must_use]
-    pub fn create_actor(component: IActorsComponent, skin: i32, position: Vector3, angle: f32) -> *mut IActor = [0, SLOT_CREATE_ACTOR] or std::ptr::null_mut();
+    unsafe {
+        super::generated::textdraws::textdraws_create(component, position, StringView::of(text))
+    }
 }
 
 /// Casts a component handle obtained by UID into the text labels component.
@@ -304,15 +282,17 @@ pub unsafe fn create_textlabel(
     virtual_world: i32,
     line_of_sight: bool,
 ) -> *mut ITextLabel {
-    let text = StringView::of(text);
-    call_vtable!(
-        component.cast::<u8>(),
-        0,
-        SLOT_CREATE_TEXTLABEL,
-        (StringView, Colour, Vector3, f32, i32, bool) -> *mut ITextLabel,
-        (text, colour, position, draw_distance, virtual_world, line_of_sight),
-        std::ptr::null_mut()
-    )
+    unsafe {
+        super::generated::textlabels::textlabels_create(
+            component,
+            StringView::of(text),
+            colour,
+            position,
+            draw_distance,
+            virtual_world,
+            line_of_sight,
+        )
+    }
 }
 
 /// `IMenusComponent::create(title, position, columns, col1Width, col2Width)`.
@@ -328,15 +308,16 @@ pub unsafe fn create_menu(
     column1_width: f32,
     column2_width: f32,
 ) -> *mut IMenu {
-    let title = StringView::of(title);
-    call_vtable!(
-        component.cast::<u8>(),
-        0,
-        SLOT_CREATE_MENU,
-        (StringView, Vector2, u8, f32, f32) -> *mut IMenu,
-        (title, position, columns, column1_width, column2_width),
-        std::ptr::null_mut()
-    )
+    unsafe {
+        super::generated::menus::menus_create(
+            component,
+            StringView::of(title),
+            position,
+            columns,
+            column1_width,
+            column2_width,
+        )
+    }
 }
 
 /// `IClassesComponent::create(skin, team, spawn, angle, weapons)` — a spawn
@@ -356,14 +337,19 @@ pub unsafe fn create_class(
     angle: f32,
     weapons: &[WeaponSlot; MAX_WEAPON_SLOTS],
 ) -> *mut IClass {
-    call_vtable!(
-        component.cast::<u8>(),
-        0,
-        SLOT_CREATE_CLASS,
-        (i32, i32, Vector3, f32, *const WeaponSlot) -> *mut IClass,
-        (skin, team, spawn, angle, weapons.as_ptr()),
-        std::ptr::null_mut()
-    )
+    // `WeaponSlot` mirrors `WeaponSlotData` field for field (asserted below),
+    // so the array is the one the generated wrapper takes.
+    const _: () = assert!(
+        std::mem::size_of::<WeaponSlot>()
+            == std::mem::size_of::<super::generated::structs::WeaponSlotData>()
+    );
+    let weapons = unsafe {
+        &*std::ptr::from_ref(weapons)
+            .cast::<[super::generated::structs::WeaponSlotData; MAX_WEAPON_SLOTS]>()
+    };
+    unsafe {
+        super::generated::classes::classes_create(component, skin, team, spawn, angle, weapons)
+    }
 }
 
 virtual_fns! {
@@ -435,60 +421,17 @@ mod tests {
     }
 
     #[test]
-    fn slots_match_what_clang_reports() {
-        #[cfg(not(target_env = "msvc"))]
-        assert_eq!([SLOT_CREATE_OBJECT, SLOT_CREATE_PICKUP], [21, 19]);
-        #[cfg(target_env = "msvc")]
-        assert_eq!([SLOT_CREATE_OBJECT, SLOT_CREATE_PICKUP], [19, 17]);
-    }
-
-    #[test]
-    fn the_other_uids_and_slots_match() {
+    fn the_other_uids_match() {
         assert_eq!(TEXTDRAWS_COMPONENT_UID, 0x9b5d_c2b1_d15c_992a);
         assert_eq!(GANGZONES_COMPONENT_UID, 0xb335_1d11_ee8d_8056);
         assert_eq!(ACTORS_COMPONENT_UID, 0xc81c_a021_eae2_ad5c);
-
-        // Text draws overload `create`, so MSVC reverses that pair; the other
-        // two do not, and lose only the destructor slot.
-        #[cfg(not(target_env = "msvc"))]
-        assert_eq!(
-            [
-                SLOT_CREATE_TEXTDRAW,
-                SLOT_CREATE_GANGZONE,
-                SLOT_CREATE_ACTOR
-            ],
-            [19, 19, 19]
-        );
-        #[cfg(target_env = "msvc")]
-        assert_eq!(
-            [
-                SLOT_CREATE_TEXTDRAW,
-                SLOT_CREATE_GANGZONE,
-                SLOT_CREATE_ACTOR
-            ],
-            [18, 17, 17]
-        );
     }
 
     #[test]
-    fn the_last_batch_of_uids_and_slots_match() {
+    fn the_last_batch_of_uids_match() {
         assert_eq!(TEXTLABELS_COMPONENT_UID, 0xa0c5_7ea8_0a00_9742);
         assert_eq!(MENUS_COMPONENT_UID, 0x621e_219e_b97e_e0b2);
         assert_eq!(CLASSES_COMPONENT_UID, 0x8cfb_3183_976d_a208);
-
-        // Text labels overload `create` three ways; the global one happens to
-        // land on 18 in both ABIs, which the reversal makes a coincidence
-        // rather than a rule.
-        #[cfg(not(target_env = "msvc"))]
-        assert_eq!(
-            [SLOT_CREATE_TEXTLABEL, SLOT_CREATE_MENU, SLOT_CREATE_CLASS],
-            [18, 19, 19]
-        );
-        #[cfg(target_env = "msvc")]
-        assert_eq!(
-            [SLOT_CREATE_TEXTLABEL, SLOT_CREATE_MENU, SLOT_CREATE_CLASS],
-            [18, 17, 17]
-        );
 
         // `WeaponSlotData` is a byte and a word, and the server reads an array
         // of them.

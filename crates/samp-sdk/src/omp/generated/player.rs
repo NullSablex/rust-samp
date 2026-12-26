@@ -16,8 +16,12 @@ use crate::omp::vtable::{call_vtable_small_struct, opaque, slots, virtual_fns};
 use crate::omp::*;
 
 slots! {
+    /// `void IPlayer::kick()`
+    SLOT_KICK: usize = 6, 5;
     /// `void IPlayer::ban(StringView)`
     SLOT_BAN: usize = 7, 6;
+    /// `bool IPlayer::isBot()`
+    SLOT_IS_BOT: usize = 8, 7;
     /// `const PeerNetworkData & IPlayer::getNetworkData()`
     SLOT_GET_NETWORK_DATA: usize = 9, 8;
     /// `void IPlayer::broadcastRPCToStreamed(int, Span<uint8_t>, int, bool)`
@@ -54,6 +58,8 @@ slots! {
     SLOT_ATTACH_CAMERA_TO_PLAYER_OBJECT: usize = 25, 23;
     /// `EPlayerNameStatus IPlayer::setName(StringView)`
     SLOT_SET_NAME: usize = 26, 25;
+    /// `StringView IPlayer::getName()`
+    SLOT_GET_NAME: usize = 27, 26;
     /// `StringView IPlayer::getSerial()`
     SLOT_GET_SERIAL: usize = 28, 27;
     /// `void IPlayer::giveWeapon(WeaponSlotData)`
@@ -78,6 +84,8 @@ slots! {
     SLOT_SET_SHOP_NAME: usize = 38, 37;
     /// `StringView IPlayer::getShopName()`
     SLOT_GET_SHOP_NAME: usize = 39, 38;
+    /// `void IPlayer::setDrunkLevel(int)`
+    SLOT_SET_DRUNK_LEVEL: usize = 40, 39;
     /// `int IPlayer::getDrunkLevel()`
     SLOT_GET_DRUNK_LEVEL: usize = 41, 40;
     /// `void IPlayer::setColour(Colour)`
@@ -88,10 +96,16 @@ slots! {
     SLOT_SET_OTHER_COLOUR: usize = 44, 43;
     /// `bool IPlayer::getOtherColour(IPlayer &, Colour &)`
     SLOT_GET_OTHER_COLOUR: usize = 45, 44;
+    /// `void IPlayer::setControllable(bool)`
+    SLOT_SET_CONTROLLABLE: usize = 46, 45;
     /// `bool IPlayer::getControllable()`
     SLOT_GET_CONTROLLABLE: usize = 47, 46;
     /// `void IPlayer::setSpectating(bool)`
     SLOT_SET_SPECTATING: usize = 48, 47;
+    /// `void IPlayer::setWantedLevel(unsigned int)`
+    SLOT_SET_WANTED_LEVEL: usize = 49, 48;
+    /// `unsigned int IPlayer::getWantedLevel()`
+    SLOT_GET_WANTED_LEVEL: usize = 50, 49;
     /// `void IPlayer::playSound(uint32_t, Vector3)`
     SLOT_PLAY_SOUND: usize = 51, 50;
     /// `uint32_t IPlayer::lastPlayedSound()`
@@ -114,8 +128,14 @@ slots! {
     SLOT_REMOVE_DEFAULT_OBJECTS: usize = 60, 59;
     /// `void IPlayer::forceClassSelection()`
     SLOT_FORCE_CLASS_SELECTION: usize = 61, 60;
+    /// `void IPlayer::setMoney(int)`
+    SLOT_SET_MONEY: usize = 62, 61;
+    /// `void IPlayer::giveMoney(int)`
+    SLOT_GIVE_MONEY: usize = 63, 62;
     /// `void IPlayer::resetMoney()`
     SLOT_RESET_MONEY: usize = 64, 63;
+    /// `int IPlayer::getMoney()`
+    SLOT_GET_MONEY: usize = 65, 64;
     /// `void IPlayer::setMapIcon(int, Vector3, int, Colour, MapIconStyle)`
     SLOT_SET_MAP_ICON: usize = 66, 65;
     /// `void IPlayer::unsetMapIcon(int)`
@@ -138,6 +158,18 @@ slots! {
     SLOT_HAS_WIDESCREEN: usize = 75, 74;
     /// `void IPlayer::setTransform(GTAQuat)`
     SLOT_SET_TRANSFORM: usize = 76, 75;
+    /// `void IPlayer::setHealth(float)`
+    SLOT_SET_HEALTH: usize = 77, 76;
+    /// `float IPlayer::getHealth()`
+    SLOT_GET_HEALTH: usize = 78, 77;
+    /// `void IPlayer::setScore(int)`
+    SLOT_SET_SCORE: usize = 79, 78;
+    /// `int IPlayer::getScore()`
+    SLOT_GET_SCORE: usize = 80, 79;
+    /// `void IPlayer::setArmour(float)`
+    SLOT_SET_ARMOUR: usize = 81, 80;
+    /// `float IPlayer::getArmour()`
+    SLOT_GET_ARMOUR: usize = 82, 81;
     /// `void IPlayer::setGravity(float)`
     SLOT_SET_GRAVITY: usize = 83, 82;
     /// `float IPlayer::getGravity()`
@@ -162,6 +194,14 @@ slots! {
     SLOT_STREAMED_FOR_PLAYERS: usize = 93, 92;
     /// `PlayerState IPlayer::getState()`
     SLOT_GET_STATE: usize = 94, 93;
+    /// `void IPlayer::setTeam(int)`
+    SLOT_SET_TEAM: usize = 95, 94;
+    /// `int IPlayer::getTeam()`
+    SLOT_GET_TEAM: usize = 96, 95;
+    /// `void IPlayer::setSkin(int, bool)`
+    SLOT_SET_SKIN: usize = 97, 96;
+    /// `int IPlayer::getSkin()`
+    SLOT_GET_SKIN: usize = 98, 97;
     /// `void IPlayer::setChatBubble(StringView, const Colour &, float, Milliseconds)`
     SLOT_SET_CHAT_BUBBLE: usize = 99, 98;
     /// `void IPlayer::sendClientMessage(const Colour &, StringView)`
@@ -178,6 +218,8 @@ slots! {
     SLOT_HAS_GAME_TEXT: usize = 105, 104;
     /// `bool IPlayer::getGameText(int, StringView &, Milliseconds &, Milliseconds &)`
     SLOT_GET_GAME_TEXT: usize = 106, 105;
+    /// `void IPlayer::setWeather(int)`
+    SLOT_SET_WEATHER: usize = 107, 106;
     /// `int IPlayer::getWeather()`
     SLOT_GET_WEATHER: usize = 108, 107;
     /// `void IPlayer::setWorldBounds(Vector4)`
@@ -198,6 +240,10 @@ slots! {
     SLOT_SET_VELOCITY: usize = 116, 115;
     /// `Vector3 IPlayer::getVelocity()`
     SLOT_GET_VELOCITY: usize = 117, 116;
+    /// `void IPlayer::setInterior(unsigned int)`
+    SLOT_SET_INTERIOR: usize = 118, 117;
+    /// `unsigned int IPlayer::getInterior()`
+    SLOT_GET_INTERIOR: usize = 119, 118;
     /// `const PlayerKeyData & IPlayer::getKeyData()`
     SLOT_GET_KEY_DATA: usize = 120, 119;
     /// `const StaticArray<uint16_t, NUM_SKILL_LEVELS> & IPlayer::getSkillLevels()`
@@ -261,11 +307,24 @@ slots! {
 }
 
 virtual_fns! {
+    /// `void IPlayer::kick()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_kick(player: IPlayer) = [0, SLOT_KICK];
+
     /// `void IPlayer::ban(StringView)`.
     ///
     /// # Safety
     /// `player` must be a live `IPlayer`.
     pub fn player_ban(player: IPlayer, reason: StringView) = [0, SLOT_BAN];
+
+    /// `bool IPlayer::isBot()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_is_bot(player: IPlayer) -> bool = [0, SLOT_IS_BOT] or false;
 
     /// `const PeerNetworkData & IPlayer::getNetworkData()`.
     ///
@@ -485,6 +544,12 @@ virtual_fns! {
     /// `player` must be a live `IPlayer`.
     pub fn player_set_shop_name(player: IPlayer, name: StringView) = [0, SLOT_SET_SHOP_NAME];
 
+    /// `void IPlayer::setDrunkLevel(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_drunk_level(player: IPlayer, level: i32) = [0, SLOT_SET_DRUNK_LEVEL];
+
     /// `int IPlayer::getDrunkLevel()`.
     ///
     /// # Safety
@@ -528,6 +593,15 @@ virtual_fns! {
         colour: &mut Colour,
     ) -> bool = [0, SLOT_GET_OTHER_COLOUR] or false;
 
+    /// `void IPlayer::setControllable(bool)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_controllable(
+        player: IPlayer,
+        controllable: bool,
+    ) = [0, SLOT_SET_CONTROLLABLE];
+
     /// `bool IPlayer::getControllable()`.
     ///
     /// # Safety
@@ -540,6 +614,19 @@ virtual_fns! {
     /// # Safety
     /// `player` must be a live `IPlayer`.
     pub fn player_set_spectating(player: IPlayer, spectating: bool) = [0, SLOT_SET_SPECTATING];
+
+    /// `void IPlayer::setWantedLevel(unsigned int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_wanted_level(player: IPlayer, level: u32) = [0, SLOT_SET_WANTED_LEVEL];
+
+    /// `unsigned int IPlayer::getWantedLevel()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_wanted_level(player: IPlayer) -> u32 = [0, SLOT_GET_WANTED_LEVEL] or 0;
 
     /// `void IPlayer::playSound(uint32_t, Vector3)`.
     ///
@@ -628,11 +715,30 @@ virtual_fns! {
     /// `player` must be a live `IPlayer`.
     pub fn player_force_class_selection(player: IPlayer) = [0, SLOT_FORCE_CLASS_SELECTION];
 
+    /// `void IPlayer::setMoney(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_money(player: IPlayer, money: i32) = [0, SLOT_SET_MONEY];
+
+    /// `void IPlayer::giveMoney(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_give_money(player: IPlayer, money: i32) = [0, SLOT_GIVE_MONEY];
+
     /// `void IPlayer::resetMoney()`.
     ///
     /// # Safety
     /// `player` must be a live `IPlayer`.
     pub fn player_reset_money(player: IPlayer) = [0, SLOT_RESET_MONEY];
+
+    /// `int IPlayer::getMoney()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_money(player: IPlayer) -> i32 = [0, SLOT_GET_MONEY] or 0;
 
     /// `void IPlayer::setMapIcon(int, Vector3, int, Colour, MapIconStyle)`.
     ///
@@ -706,6 +812,45 @@ virtual_fns! {
     /// # Safety
     /// `player` must be a live `IPlayer`.
     pub fn player_set_transform(player: IPlayer, tm: GTAQuat) = [0, SLOT_SET_TRANSFORM];
+
+    /// `void IPlayer::setHealth(float)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_health(player: IPlayer, health: f32) = [0, SLOT_SET_HEALTH];
+
+    /// `float IPlayer::getHealth()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_health(player: IPlayer) -> f32 = [0, SLOT_GET_HEALTH] or 0.0;
+
+    /// `void IPlayer::setScore(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_score(player: IPlayer, score: i32) = [0, SLOT_SET_SCORE];
+
+    /// `int IPlayer::getScore()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_score(player: IPlayer) -> i32 = [0, SLOT_GET_SCORE] or 0;
+
+    /// `void IPlayer::setArmour(float)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_armour(player: IPlayer, armour: f32) = [0, SLOT_SET_ARMOUR];
+
+    /// `float IPlayer::getArmour()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_armour(player: IPlayer) -> f32 = [0, SLOT_GET_ARMOUR] or 0.0;
 
     /// `void IPlayer::setGravity(float)`.
     ///
@@ -795,6 +940,32 @@ virtual_fns! {
     #[must_use]
     pub fn player_state(player: IPlayer) -> i32 = [0, SLOT_GET_STATE] or 0;
 
+    /// `void IPlayer::setTeam(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_team(player: IPlayer, team: i32) = [0, SLOT_SET_TEAM];
+
+    /// `int IPlayer::getTeam()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_team(player: IPlayer) -> i32 = [0, SLOT_GET_TEAM] or 0;
+
+    /// `void IPlayer::setSkin(int, bool)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_skin(player: IPlayer, skin: i32, send: bool) = [0, SLOT_SET_SKIN];
+
+    /// `int IPlayer::getSkin()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_skin(player: IPlayer) -> i32 = [0, SLOT_GET_SKIN] or 0;
+
     /// `void IPlayer::setChatBubble(StringView, const Colour &, float, Milliseconds)`.
     ///
     /// # Safety
@@ -873,6 +1044,12 @@ virtual_fns! {
         remaining: &mut Milliseconds,
     ) -> bool = [0, SLOT_GET_GAME_TEXT] or false;
 
+    /// `void IPlayer::setWeather(int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_weather(player: IPlayer, weather_id: i32) = [0, SLOT_SET_WEATHER];
+
     /// `int IPlayer::getWeather()`.
     ///
     /// # Safety
@@ -943,6 +1120,19 @@ virtual_fns! {
     /// `player` must be a live `IPlayer`.
     #[must_use]
     pub fn player_velocity(player: IPlayer) -> Vector3 = [0, SLOT_GET_VELOCITY] or Vector3::ZERO;
+
+    /// `void IPlayer::setInterior(unsigned int)`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    pub fn player_set_interior(player: IPlayer, interior: u32) = [0, SLOT_SET_INTERIOR];
+
+    /// `unsigned int IPlayer::getInterior()`.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_interior(player: IPlayer) -> u32 = [0, SLOT_GET_INTERIOR] or 0;
 
     /// `const PlayerKeyData & IPlayer::getKeyData()`.
     ///
@@ -1219,6 +1409,22 @@ pub unsafe fn player_client_version_name(player: *mut IPlayer) -> Option<String>
     unsafe { view.to_owned_string() }
 }
 
+/// `StringView IPlayer::getName()`.
+///
+/// # Safety
+/// `player` must be a live `IPlayer`.
+#[must_use]
+pub unsafe fn player_name(player: *mut IPlayer) -> Option<String> {
+    let view = call_vtable_small_struct!(
+        player.cast::<u8>(),
+        0,
+        SLOT_GET_NAME,
+        StringView,
+        StringView::EMPTY
+    )?;
+    unsafe { view.to_owned_string() }
+}
+
 /// `StringView IPlayer::getSerial()`.
 ///
 /// # Safety
@@ -1306,28 +1512,3 @@ pub unsafe fn player_animation_data(player: *mut IPlayer) -> Option<PlayerAnimat
         PlayerAnimationData::default()
     )
 }
-
-// What the generator left out, and why.
-// skipped: `void IPlayer::kick()` — `player_kick` is written by hand
-// skipped: `bool IPlayer::isBot()` — `player_is_bot` is written by hand
-// skipped: `StringView IPlayer::getName()` — `player_name` is written by hand
-// skipped: `void IPlayer::setDrunkLevel(int)` — `player_set_drunk_level` is written by hand
-// skipped: `void IPlayer::setControllable(bool)` — `player_set_controllable` is written by hand
-// skipped: `void IPlayer::setWantedLevel(unsigned int)` — `player_set_wanted_level` is written by hand
-// skipped: `unsigned int IPlayer::getWantedLevel()` — `player_wanted_level` is written by hand
-// skipped: `void IPlayer::setMoney(int)` — `player_set_money` is written by hand
-// skipped: `void IPlayer::giveMoney(int)` — `player_give_money` is written by hand
-// skipped: `int IPlayer::getMoney()` — `player_money` is written by hand
-// skipped: `void IPlayer::setHealth(float)` — `player_set_health` is written by hand
-// skipped: `float IPlayer::getHealth()` — `player_health` is written by hand
-// skipped: `void IPlayer::setScore(int)` — `player_set_score` is written by hand
-// skipped: `int IPlayer::getScore()` — `player_score` is written by hand
-// skipped: `void IPlayer::setArmour(float)` — `player_set_armour` is written by hand
-// skipped: `float IPlayer::getArmour()` — `player_armour` is written by hand
-// skipped: `void IPlayer::setTeam(int)` — `player_set_team` is written by hand
-// skipped: `int IPlayer::getTeam()` — `player_team` is written by hand
-// skipped: `void IPlayer::setSkin(int, bool)` — `player_set_skin` is written by hand
-// skipped: `int IPlayer::getSkin()` — `player_skin` is written by hand
-// skipped: `void IPlayer::setWeather(int)` — `player_set_weather` is written by hand
-// skipped: `void IPlayer::setInterior(unsigned int)` — `player_set_interior` is written by hand
-// skipped: `unsigned int IPlayer::getInterior()` — `player_interior` is written by hand

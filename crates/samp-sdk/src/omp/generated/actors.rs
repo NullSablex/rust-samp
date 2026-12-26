@@ -18,6 +18,8 @@ use crate::omp::*;
 slots! {
     /// `IEventDispatcher<ActorEventHandler> & IActorsComponent::getEventDispatcher()`
     SLOT_GET_EVENT_DISPATCHER: usize = 18, 16;
+    /// `IActor * IActorsComponent::create(int, Vector3, float)`
+    SLOT_CREATE: usize = 19, 17;
 }
 
 virtual_fns! {
@@ -29,7 +31,16 @@ virtual_fns! {
     pub fn actors_event_dispatcher(
         component: IActorsComponent,
     ) -> *mut EventDispatcher<ActorHandler> = [0, SLOT_GET_EVENT_DISPATCHER] or std::ptr::null_mut();
-}
 
-// What the generator left out, and why.
-// skipped: `IActor * IActorsComponent::create(int, Vector3, float)` — covered by a hand-written wrapper under another name
+    /// `IActor * IActorsComponent::create(int, Vector3, float)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IActorsComponent`.
+    #[must_use]
+    pub fn actors_create(
+        component: IActorsComponent,
+        skin: i32,
+        pos: Vector3,
+        angle: f32,
+    ) -> *mut IActor = [0, SLOT_CREATE] or std::ptr::null_mut();
+}

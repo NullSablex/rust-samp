@@ -26,8 +26,14 @@ slots! {
     SLOT_STREAM_IN_FOR_PLAYER: usize = 9, 8;
     /// `void IVehicle::streamOutForPlayer(IPlayer &)`
     SLOT_STREAM_OUT_FOR_PLAYER: usize = 10, 9;
+    /// `void IVehicle::setColour(int, int)`
+    SLOT_SET_COLOUR: usize = 11, 10;
     /// `Pair<int, int> IVehicle::getColour()`
     SLOT_GET_COLOUR: usize = 12, 11;
+    /// `void IVehicle::setHealth(float)`
+    SLOT_SET_HEALTH: usize = 13, 12;
+    /// `float IVehicle::getHealth()`
+    SLOT_GET_HEALTH: usize = 14, 13;
     /// `bool IVehicle::updateFromDriverSync(const VehicleDriverSyncPacket &, IPlayer &)`
     SLOT_UPDATE_FROM_DRIVER_SYNC: usize = 15, 14;
     /// `bool IVehicle::updateFromPassengerSync(const VehiclePassengerSyncPacket &, IPlayer &)`
@@ -112,6 +118,8 @@ slots! {
     SLOT_SET_ANGULAR_VELOCITY: usize = 55, 54;
     /// `Vector3 IVehicle::getAngularVelocity()`
     SLOT_GET_ANGULAR_VELOCITY: usize = 56, 55;
+    /// `int IVehicle::getModel()`
+    SLOT_GET_MODEL: usize = 57, 56;
     /// `uint8_t IVehicle::getLandingGearState()`
     SLOT_GET_LANDING_GEAR_STATE: usize = 58, 57;
     /// `bool IVehicle::hasBeenOccupied()`
@@ -180,6 +188,25 @@ virtual_fns! {
         vehicle: IVehicle,
         player: *mut IPlayer,
     ) = [0, SLOT_STREAM_OUT_FOR_PLAYER];
+
+    /// `void IVehicle::setColour(int, int)`.
+    ///
+    /// # Safety
+    /// `vehicle` must be a live `IVehicle`.
+    pub fn vehicle_set_colour(vehicle: IVehicle, col1: i32, col2: i32) = [0, SLOT_SET_COLOUR];
+
+    /// `void IVehicle::setHealth(float)`.
+    ///
+    /// # Safety
+    /// `vehicle` must be a live `IVehicle`.
+    pub fn vehicle_set_health(vehicle: IVehicle, health: f32) = [0, SLOT_SET_HEALTH];
+
+    /// `float IVehicle::getHealth()`.
+    ///
+    /// # Safety
+    /// `vehicle` must be a live `IVehicle`.
+    #[must_use]
+    pub fn vehicle_health(vehicle: IVehicle) -> f32 = [0, SLOT_GET_HEALTH] or 0.0;
 
     /// `bool IVehicle::updateFromDriverSync(const VehicleDriverSyncPacket &, IPlayer &)`.
     ///
@@ -514,6 +541,13 @@ virtual_fns! {
         vehicle: IVehicle,
     ) -> Vector3 = [0, SLOT_GET_ANGULAR_VELOCITY] or Vector3::ZERO;
 
+    /// `int IVehicle::getModel()`.
+    ///
+    /// # Safety
+    /// `vehicle` must be a live `IVehicle`.
+    #[must_use]
+    pub fn vehicle_model(vehicle: IVehicle) -> i32 = [0, SLOT_GET_MODEL] or 0;
+
     /// `uint8_t IVehicle::getLandingGearState()`.
     ///
     /// # Safety
@@ -635,9 +669,3 @@ pub unsafe fn vehicle_respawn_delay(vehicle: *mut IVehicle) -> Option<Seconds> {
         Seconds::default()
     )
 }
-
-// What the generator left out, and why.
-// skipped: `void IVehicle::setColour(int, int)` — `vehicle_set_colour` is written by hand
-// skipped: `void IVehicle::setHealth(float)` — `vehicle_set_health` is written by hand
-// skipped: `float IVehicle::getHealth()` — `vehicle_health` is written by hand
-// skipped: `int IVehicle::getModel()` — `vehicle_model` is written by hand

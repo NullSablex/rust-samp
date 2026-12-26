@@ -18,6 +18,8 @@ use crate::omp::*;
 slots! {
     /// `IEventDispatcher<MenuEventHandler> & IMenusComponent::getEventDispatcher()`
     SLOT_GET_EVENT_DISPATCHER: usize = 18, 16;
+    /// `IMenu * IMenusComponent::create(StringView, Vector2, uint8_t, float, float)`
+    SLOT_CREATE: usize = 19, 17;
 }
 
 virtual_fns! {
@@ -29,7 +31,18 @@ virtual_fns! {
     pub fn menus_event_dispatcher(
         component: IMenusComponent,
     ) -> *mut EventDispatcher<MenuHandler> = [0, SLOT_GET_EVENT_DISPATCHER] or std::ptr::null_mut();
-}
 
-// What the generator left out, and why.
-// skipped: `IMenu * IMenusComponent::create(StringView, Vector2, uint8_t, float, float)` — covered by a hand-written wrapper under another name
+    /// `IMenu * IMenusComponent::create(StringView, Vector2, uint8_t, float, float)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IMenusComponent`.
+    #[must_use]
+    pub fn menus_create(
+        component: IMenusComponent,
+        title: StringView,
+        position: Vector2,
+        columns: u8,
+        col1_width: f32,
+        col2_width: f32,
+    ) -> *mut IMenu = [0, SLOT_CREATE] or std::ptr::null_mut();
+}

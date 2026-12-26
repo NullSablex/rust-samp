@@ -38,7 +38,18 @@
 use super::component::ICore;
 use super::types::{Colour, StringView, UID, Vector3};
 use super::vehicles::IVehicle;
-use super::vtable::{call_vtable, call_vtable_small_struct, opaque, slots, virtual_fns};
+use super::vtable::{call_vtable, opaque, slots, virtual_fns};
+
+// These used to be written here with hand-typed slots; the generator now
+// writes them from the headers and `check-abi` proves them against the
+// binaries. Re-exported so `omp::players::player_health` keeps working.
+pub use super::generated::player::{
+    player_armour, player_give_money, player_health, player_interior, player_is_bot, player_kick,
+    player_money, player_name, player_score, player_set_armour, player_set_controllable,
+    player_set_drunk_level, player_set_health, player_set_interior, player_set_money,
+    player_set_score, player_set_skin, player_set_team, player_set_wanted_level,
+    player_set_weather, player_skin, player_team, player_wanted_level,
+};
 
 slots! {
     /// Slot of `ICore::getPlayers()`.
@@ -53,16 +64,6 @@ opaque! {
 }
 
 slots! {
-    /// Slot of `IPlayer::kick()`.
-    SLOT_PLAYER_KICK: usize = 6, 5;
-    /// Slot of `IPlayer::isBot()`.
-    SLOT_PLAYER_IS_BOT: usize = 8, 7;
-    /// Slot of `IPlayer::getName()`.
-    SLOT_PLAYER_GET_NAME: usize = 27, 26;
-    /// Slot of `IPlayer::setHealth(float)`.
-    SLOT_PLAYER_SET_HEALTH: usize = 77, 76;
-    /// Slot of `IPlayer::getHealth()`.
-    SLOT_PLAYER_GET_HEALTH: usize = 78, 77;
     /// Offset of the `IEntity` subobject inside an `IPlayer`.
     ///
     /// `IPlayer : public IExtensible, public IEntity`, so position, rotation and
@@ -97,42 +98,6 @@ pub(crate) const SLOT_ENTITY_GET_ROTATION: usize = 3;
 pub(crate) const SLOT_ENTITY_SET_ROTATION: usize = 4;
 const SLOT_ENTITY_GET_VIRTUAL_WORLD: usize = 5;
 const SLOT_ENTITY_SET_VIRTUAL_WORLD: usize = 6;
-
-slots! {
-    /// Slot of `IPlayer::setMoney(int)`.
-    SLOT_PLAYER_SET_MONEY: usize = 62, 61;
-    /// Slot of `IPlayer::giveMoney(int)`.
-    SLOT_PLAYER_GIVE_MONEY: usize = 63, 62;
-    /// Slot of `IPlayer::setArmour(float)`.
-    SLOT_PLAYER_SET_ARMOUR: usize = 81, 80;
-    /// Slot of `IPlayer::getArmour()`.
-    SLOT_PLAYER_GET_ARMOUR: usize = 82, 81;
-    /// Slot of `IPlayer::setTeam(int)`.
-    SLOT_PLAYER_SET_TEAM: usize = 95, 94;
-    /// Slot of `IPlayer::getTeam()`.
-    SLOT_PLAYER_GET_TEAM: usize = 96, 95;
-    /// Slot of `IPlayer::setSkin(int, bool)`.
-    SLOT_PLAYER_SET_SKIN: usize = 97, 96;
-    /// Slots of the plain `int` accessors, all reached through
-    /// [`player_set_i32`] / [`player_get_i32`]. Every pair is one apart between
-    /// ABIs, the usual destructor shift, and comes from `cargo xtask vtable`.
-    SLOT_PLAYER_SET_DRUNK: usize = 40, 39;
-    SLOT_PLAYER_SET_WANTED: usize = 49, 48;
-    SLOT_PLAYER_GET_WANTED: usize = 50, 49;
-    SLOT_PLAYER_GET_MONEY: usize = 65, 64;
-    SLOT_PLAYER_GET_SKIN: usize = 98, 97;
-    SLOT_PLAYER_SET_WEATHER: usize = 107, 106;
-    SLOT_PLAYER_SET_INTERIOR: usize = 118, 117;
-    SLOT_PLAYER_GET_INTERIOR: usize = 119, 118;
-    /// Slot of `IPlayer::setControllable(bool)`.
-    SLOT_PLAYER_SET_CONTROLLABLE: usize = 46, 45;
-    /// Slot of `IPlayer::setScore(int)`.
-    SLOT_PLAYER_SET_SCORE: usize = 79, 78;
-    /// Slot of `IPlayer::getScore()`.
-    SLOT_PLAYER_GET_SCORE: usize = 80, 79;
-    /// Slot of `IPlayer::sendClientMessage(const Colour&, StringView)`.
-    SLOT_PLAYER_SEND_MESSAGE: usize = 100, 99;
-}
 
 opaque! {
     /// Opaque handle for the server's `IPlayer*`, as received by a handler.
@@ -466,70 +431,6 @@ handler_vtable! {
 }
 
 virtual_fns! {
-    /// Calls `IPlayer::kick()` — drops the player from the server.
-    ///
-    /// # Safety
-    /// `player` must be an `IPlayer*` the server handed to a handler, and still
-    /// connected.
-    pub fn player_kick(player: IPlayer) = [0, SLOT_PLAYER_KICK];
-
-    /// `IPlayer::isBot()` — whether this "player" is an NPC.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_is_bot(player: IPlayer) -> bool = [0, SLOT_PLAYER_IS_BOT] or false;
-}
-
-/// `IPlayer::getName()` — the player's name, copied into a `String`.
-///
-/// The server returns a `StringView` into memory it owns, so the bytes are
-/// copied out rather than borrowed. `None` when the view is empty or not valid
-/// UTF-8.
-///
-/// # Safety
-/// See [`player_kick`].
-#[must_use]
-pub unsafe fn player_name(player: *mut IPlayer) -> Option<String> {
-    let view = call_vtable_small_struct!(
-        player.cast::<u8>(),
-        0,
-        SLOT_PLAYER_GET_NAME,
-        StringView,
-        StringView::EMPTY
-    )?;
-    unsafe { view.to_owned_string() }
-}
-
-virtual_fns! {
-    /// `IPlayer::getHealth()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_health(player: IPlayer) -> f32 = [0, SLOT_PLAYER_GET_HEALTH] or 0.0;
-
-    /// `IPlayer::setHealth(float)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_health(player: IPlayer, health: f32) = [0, SLOT_PLAYER_SET_HEALTH];
-
-    /// `IPlayer::getScore()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_score(player: IPlayer) -> i32 = [0, SLOT_PLAYER_GET_SCORE] or 0;
-
-    /// `IPlayer::setScore(int)`.
-    ///
-    /// Unlike health, the score is the server's own value — a client cannot
-    /// overwrite it on the next sync packet.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_score(player: IPlayer, score: i32) = [0, SLOT_PLAYER_SET_SCORE];
 
     /// `IEntity::getPosition()` — where the player is.
     ///
@@ -543,78 +444,33 @@ virtual_fns! {
     /// of that.
     ///
     /// # Safety
-    /// See [`player_kick`].
+    /// `player` must be a live `IPlayer`.
     #[must_use]
     pub fn player_position(player: IPlayer) -> Vector3 = [ENTITY_OFFSET, SLOT_ENTITY_GET_POSITION] or Vector3::ZERO;
 
     /// `IEntity::setPosition(Vector3)` — teleports the player.
     ///
     /// # Safety
-    /// See [`player_kick`].
+    /// `player` must be a live `IPlayer`.
     pub fn player_set_position(player: IPlayer, position: Vector3) = [ENTITY_OFFSET, SLOT_ENTITY_SET_POSITION];
 
     /// `IEntity::getVirtualWorld()`.
     ///
     /// # Safety
-    /// See [`player_kick`].
+    /// `player` must be a live `IPlayer`.
     #[must_use]
     pub fn player_virtual_world(player: IPlayer) -> i32 = [ENTITY_OFFSET, SLOT_ENTITY_GET_VIRTUAL_WORLD] or 0;
 
     /// `IEntity::setVirtualWorld(int)`.
     ///
     /// # Safety
-    /// See [`player_kick`].
+    /// `player` must be a live `IPlayer`.
     pub fn player_set_virtual_world(player: IPlayer, world: i32) = [ENTITY_OFFSET, SLOT_ENTITY_SET_VIRTUAL_WORLD];
-
-    /// `IPlayer::setMoney(int)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_money(player: IPlayer, amount: i32) = [0, SLOT_PLAYER_SET_MONEY];
-
-    /// `IPlayer::giveMoney(int)` — adds to what the player already has.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_give_money(player: IPlayer, amount: i32) = [0, SLOT_PLAYER_GIVE_MONEY];
-
-    /// `IPlayer::setTeam(int)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_team(player: IPlayer, team: i32) = [0, SLOT_PLAYER_SET_TEAM];
-
-    /// `IPlayer::getTeam()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_team(player: IPlayer) -> i32 = [0, SLOT_PLAYER_GET_TEAM] or 0;
-
-    /// `IPlayer::setArmour(float)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_armour(player: IPlayer, armour: f32) = [0, SLOT_PLAYER_SET_ARMOUR];
-
-    /// `IPlayer::getArmour()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_armour(player: IPlayer) -> f32 = [0, SLOT_PLAYER_GET_ARMOUR] or 0.0;
-
-    /// `IPlayer::setSkin(int, bool)` — `send` asks the server to tell the other
-    /// players about the change, which is what a script normally wants.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_skin(player: IPlayer, skin: i32, send: bool) = [0, SLOT_PLAYER_SET_SKIN];
 
     /// `IEntity::getID()` — the id Pawn scripts know this player by.
     ///
     /// # Safety
-    /// See [`player_kick`].
+    /// `player` must be a live `IPlayer`.
     #[must_use]
     pub fn player_id(player: IPlayer) -> i32 = [ENTITY_OFFSET, SLOT_ENTITY_GET_ID] or -1;
 
@@ -628,63 +484,6 @@ virtual_fns! {
     #[must_use]
     pub fn player_by_id(pool: IPlayerPool, id: i32) -> *mut IPlayer = [PLAYER_POOL_OFFSET, SLOT_POOL_GET] or std::ptr::null_mut();
 
-    /// `IPlayer::getMoney()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_money(player: IPlayer) -> i32 = [0, SLOT_PLAYER_GET_MONEY] or 0;
-
-    /// `IPlayer::getSkin()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_skin(player: IPlayer) -> i32 = [0, SLOT_PLAYER_GET_SKIN] or 0;
-
-    /// `IPlayer::setWantedLevel(unsigned)` — zero to six, as the game shows.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_wanted_level(player: IPlayer, level: u32) = [0, SLOT_PLAYER_SET_WANTED];
-
-    /// `IPlayer::getWantedLevel()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_wanted_level(player: IPlayer) -> u32 = [0, SLOT_PLAYER_GET_WANTED] or 0;
-
-    /// `IPlayer::setInterior(unsigned)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_interior(player: IPlayer, interior: u32) = [0, SLOT_PLAYER_SET_INTERIOR];
-
-    /// `IPlayer::getInterior()`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    #[must_use]
-    pub fn player_interior(player: IPlayer) -> u32 = [0, SLOT_PLAYER_GET_INTERIOR] or 0;
-
-    /// `IPlayer::setWeather(int)` — for this player alone.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_weather(player: IPlayer, weather: i32) = [0, SLOT_PLAYER_SET_WEATHER];
-
-    /// `IPlayer::setDrunkLevel(int)`.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_drunk_level(player: IPlayer, level: i32) = [0, SLOT_PLAYER_SET_DRUNK];
-
-    /// `IPlayer::setControllable(bool)` — `false` freezes the player.
-    ///
-    /// # Safety
-    /// See [`player_kick`].
-    pub fn player_set_controllable(player: IPlayer, controllable: bool) = [0, SLOT_PLAYER_SET_CONTROLLABLE];
 }
 
 /// The range of ids a pool can hand out, as `IReadOnlyPool<T>::bounds()`
@@ -781,7 +580,7 @@ pub unsafe fn all_players(pool: *mut IPlayerPool) -> Vec<*mut IPlayer> {
 /// same thing already typed.
 ///
 /// # Safety
-/// See [`player_kick`].
+/// `player` must be a live `IPlayer`.
 #[must_use]
 pub unsafe fn player_extension(player: *mut IPlayer, uid: UID) -> *mut u8 {
     let attached = unsafe { super::extensions::extension(player.cast::<u8>(), uid) };
@@ -805,18 +604,15 @@ pub unsafe fn player_extension(player: *mut IPlayer, uid: UID) -> *mut u8 {
 /// duration of the call: the server copies what it needs, and a `StringView`
 /// carries a length, so no NUL terminator is required.
 ///
+/// A `&str` front for the generated
+/// [`player_send_client_message`](super::generated::player::player_send_client_message).
+///
 /// # Safety
-/// See [`player_kick`].
+/// `player` must be a live `IPlayer`.
 pub unsafe fn player_send_message(player: *mut IPlayer, colour: Colour, text: &str) {
-    let text = StringView::of(text);
-    call_vtable!(
-        player.cast::<u8>(),
-        0,
-        SLOT_PLAYER_SEND_MESSAGE,
-        (*const Colour, StringView) -> (),
-        (&raw const colour, text),
-        ()
-    )
+    unsafe {
+        super::generated::player::player_send_client_message(player, &colour, StringView::of(text));
+    }
 }
 
 /// Writes the `get<X>Dispatcher` + `add_<x>_handler` pair for one event group.
@@ -965,66 +761,6 @@ mod tests {
         assert_eq!(std::mem::size_of::<PlayerClickHandlerVTable>(), 2 * p);
         assert_eq!(std::mem::size_of::<PlayerCheckHandlerVTable>(), p);
         assert_eq!(std::mem::size_of::<PlayerUpdateHandlerVTable>(), p);
-    }
-
-    #[test]
-    fn player_method_slots_match_the_dump() {
-        // `Player` vtable of the official `omp-server`: [6] kick, [8] isBot,
-        // [27] getName. MSVC drops the second destructor slot, and no
-        // `IEntity` override (secondary base) sits before any of these, so the
-        // shift is exactly one. Unlike the component classes, the Windows
-        // server carries no RTTI for `Player`, so these cannot be re-derived
-        // from the binary — `cargo xtask vtable` derives them from the
-        // headers with clang, and a running server proves them.
-        #[cfg(not(target_env = "msvc"))]
-        let expected = [6, 8, 27, 77, 78, 79, 80, 100];
-        #[cfg(target_env = "msvc")]
-        let expected = [5, 7, 26, 76, 77, 78, 79, 99];
-
-        // The plain accessors added later, same source, same shift.
-        #[cfg(not(target_env = "msvc"))]
-        assert_eq!(
-            [
-                SLOT_PLAYER_SET_DRUNK,
-                SLOT_PLAYER_SET_CONTROLLABLE,
-                SLOT_PLAYER_SET_WANTED,
-                SLOT_PLAYER_GET_WANTED,
-                SLOT_PLAYER_GET_MONEY,
-                SLOT_PLAYER_GET_SKIN,
-                SLOT_PLAYER_SET_WEATHER,
-                SLOT_PLAYER_SET_INTERIOR,
-                SLOT_PLAYER_GET_INTERIOR,
-            ],
-            [40, 46, 49, 50, 65, 98, 107, 118, 119]
-        );
-        #[cfg(target_env = "msvc")]
-        assert_eq!(
-            [
-                SLOT_PLAYER_SET_DRUNK,
-                SLOT_PLAYER_SET_CONTROLLABLE,
-                SLOT_PLAYER_SET_WANTED,
-                SLOT_PLAYER_GET_WANTED,
-                SLOT_PLAYER_GET_MONEY,
-                SLOT_PLAYER_GET_SKIN,
-                SLOT_PLAYER_SET_WEATHER,
-                SLOT_PLAYER_SET_INTERIOR,
-                SLOT_PLAYER_GET_INTERIOR,
-            ],
-            [39, 45, 48, 49, 64, 97, 106, 117, 118]
-        );
-        assert_eq!(
-            [
-                SLOT_PLAYER_KICK,
-                SLOT_PLAYER_IS_BOT,
-                SLOT_PLAYER_GET_NAME,
-                SLOT_PLAYER_SET_HEALTH,
-                SLOT_PLAYER_GET_HEALTH,
-                SLOT_PLAYER_SET_SCORE,
-                SLOT_PLAYER_GET_SCORE,
-                SLOT_PLAYER_SEND_MESSAGE,
-            ],
-            expected
-        );
     }
 
     #[test]

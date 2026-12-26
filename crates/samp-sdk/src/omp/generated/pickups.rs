@@ -18,6 +18,8 @@ use crate::omp::*;
 slots! {
     /// `IEventDispatcher<PickupEventHandler> & IPickupsComponent::getEventDispatcher()`
     SLOT_GET_EVENT_DISPATCHER: usize = 18, 16;
+    /// `IPickup * IPickupsComponent::create(int, PickupType, Vector3, uint32_t, bool)`
+    SLOT_CREATE: usize = 19, 17;
     /// `int IPickupsComponent::toLegacyID(int)`
     SLOT_TO_LEGACY_ID: usize = 20, 18;
     /// `int IPickupsComponent::fromLegacyID(int)`
@@ -39,6 +41,20 @@ virtual_fns! {
     pub fn pickups_event_dispatcher(
         component: IPickupsComponent,
     ) -> *mut EventDispatcher<PickupHandler> = [0, SLOT_GET_EVENT_DISPATCHER] or std::ptr::null_mut();
+
+    /// `IPickup * IPickupsComponent::create(int, PickupType, Vector3, uint32_t, bool)`.
+    ///
+    /// # Safety
+    /// `component` must be a live `IPickupsComponent`.
+    #[must_use]
+    pub fn pickups_create(
+        component: IPickupsComponent,
+        model_id: i32,
+        type_value: u8,
+        pos: Vector3,
+        virtual_world: u32,
+        is_static: bool,
+    ) -> *mut IPickup = [0, SLOT_CREATE] or std::ptr::null_mut();
 
     /// `int IPickupsComponent::toLegacyID(int)`.
     ///
@@ -88,6 +104,3 @@ virtual_fns! {
         real: i32,
     ) = [0, SLOT_SET_LEGACY_ID];
 }
-
-// What the generator left out, and why.
-// skipped: `IPickup * IPickupsComponent::create(int, PickupType, Vector3, uint32_t, bool)` — covered by a hand-written wrapper under another name
