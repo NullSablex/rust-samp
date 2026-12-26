@@ -41,6 +41,9 @@ encoding_rs = { version = "0.8", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
+# The real Pawn VM, for tests/real_vm.rs. Unpublished: `cargo publish` drops
+# path-only dev-dependencies.
+amx-testvm = { path = "../amx-testvm" }
 
 [[bench]]
 name = "string_bench"

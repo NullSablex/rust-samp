@@ -4,6 +4,7 @@ members = [
     "crates/samp-codegen",
     "crates/samp-sdk",
     "crates/samp",
+    "crates/amx-testvm",
     "examples/hello",
     "examples/counter",
     "examples/advanced",

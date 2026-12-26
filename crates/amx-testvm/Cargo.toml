@@ -1,0 +1,11 @@
+[package]
+name = "amx-testvm"
+version = "0.0.0"
+description = "The Pawn abstract machine, compiled from its C source, for testing rust-samp against a real VM. Test-only; never published."
+publish = false
+license = "MIT AND Zlib"
+edition.workspace = true
+rust-version.workspace = true
+
+[build-dependencies]
+cc = "1"

@@ -37,6 +37,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "amx-testvm"
+version = "0.0.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1648,6 +1655,7 @@ dependencies = [
 name = "rust-samp-sdk"
 version = "3.6.0"
 dependencies = [
+ "amx-testvm",
  "bitflags 2.13.2",
  "criterion",
  "encoding_rs",
