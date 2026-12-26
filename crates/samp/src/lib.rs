@@ -72,6 +72,7 @@ pub mod plugin;
 pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod timer;
 pub mod worker;
 
 pub use samp_codegen::{event, initialize_plugin, native};

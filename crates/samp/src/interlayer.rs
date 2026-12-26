@@ -188,6 +188,7 @@ pub fn unload() {
     // After `on_unload`, so a plugin can shut its pools down with its own
     // grace first; then nothing of the plugin may keep running past unload.
     crate::worker::shutdown_all(crate::worker::UNLOAD_GRACE);
+    crate::timer::clear_all();
     crate::logger::shutdown();
     crate::logger::flush_server_backlog();
 }
@@ -239,6 +240,7 @@ pub fn tick(source: crate::plugin::TickSource) {
     // Work handed back by other threads runs first, so `on_tick` observes the
     // results of whatever finished since the previous tick.
     crate::mainthread::run_pending();
+    crate::timer::run_due(std::time::Instant::now());
     crate::logger::flush_server_backlog();
 
     let rt = Runtime::get();
