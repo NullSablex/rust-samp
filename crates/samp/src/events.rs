@@ -336,7 +336,9 @@ fn dispatch(amx_ptr: *mut AMX, index: i32) -> Option<i32> {
     let mut spilled = Vec::new();
     let params = read_stack_params(amx_ptr, amx, &mut inline, &mut spilled)?;
 
-    let mut args = Args::new(amx, params.as_ptr());
+    // SAFETY: `read_stack_params` built `params` in the native layout (byte
+    // count, then the cells), and it outlives `args`.
+    let mut args = unsafe { Args::from_raw(amx, params.as_ptr()) };
     for handler in handlers.iter() {
         // Each handler reads the same argument list from the start.
         args.reset();
@@ -479,7 +481,7 @@ mod tests {
         // dispatcher would hand to `Args` and verify round-tripping.
         let params: [i32; 3] = [2 * 4, 7, 42];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let mut args = Args::new(&amx, params.as_ptr());
+        let mut args = unsafe { Args::from_raw(&amx, params.as_ptr()) };
         assert_eq!(args.count(), 2);
         assert_eq!(args.next_arg::<i32>(), Some(7));
         assert_eq!(args.next_arg::<i32>(), Some(42));
@@ -490,7 +492,7 @@ mod tests {
     fn zero_arg_public_yields_empty_arg_list() {
         let params: [i32; 1] = [0];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, params.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, params.as_ptr()) };
         assert_eq!(args.count(), 0);
         assert!(args.get::<Ref<i32>>(0).is_none());
     }

@@ -17,7 +17,7 @@ fn make_amx_string(s: &str) -> (Vec<i32>, AmxString<'static>) {
     let len = data.len();
     let ptr = data.as_mut_ptr();
     let r = unsafe { Ref::new(0, ptr) };
-    let buf: Buffer<'static> = Buffer::new(r, len);
+    let buf: Buffer<'static> = unsafe { Buffer::from_parts(r, len) };
     let amx_str = AmxString::from_buffer_parts(buf, len - 1);
     (data, amx_str)
 }

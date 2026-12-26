@@ -21,7 +21,7 @@ const SIZES: [usize; 4] = [8, 64, 256, 1024];
 fn buffer(cells: &mut [i32]) -> Buffer<'_> {
     let len = cells.len();
     // SAFETY: the pointer covers `len` live cells for the borrow of `cells`.
-    Buffer::new(unsafe { Ref::new(0, cells.as_mut_ptr()) }, len)
+    unsafe { Buffer::from_parts(Ref::new(0, cells.as_mut_ptr()), len) }
 }
 
 fn text(size: usize) -> String {

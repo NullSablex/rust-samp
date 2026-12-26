@@ -970,7 +970,8 @@ impl<'amx> Allocator<'amx> {
     pub fn allot_buffer(&self, size: usize) -> AmxResult<Buffer<'_>> {
         let buffer = self.amx.allot(size)?;
 
-        Ok(Buffer::new(buffer, size))
+        // SAFETY: `amx_Allot` just reserved exactly `size` cells at `buffer`.
+        Ok(unsafe { Buffer::from_parts(buffer, size) })
     }
 
     /// Allocates space for `array.len()` cells and copies the content (`AmxCell::as_cell`).

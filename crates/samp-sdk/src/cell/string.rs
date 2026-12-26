@@ -222,6 +222,9 @@ impl<'amx> AmxCell<'amx> for AmxString<'amx> {
         let buffer = UnsizedBuffer::from_raw(amx, cell)?;
         let str_len = match buffer.max_cells() {
             // Null VM (no `stp` to bound by): only the server can tell.
+            // The pointer came from `amx_GetAddr` on a script argument, the
+            // case `amx_StrLen` is meant for.
+            #[allow(deprecated)]
             usize::MAX => amx.strlen(buffer.as_ptr())?,
             max_cells => {
                 // SAFETY: `[cell, stp)` is AMX memory, alive for `'amx`.
@@ -330,7 +333,7 @@ mod tests {
     fn make_buffer(data: &mut Vec<i32>) -> Buffer<'_> {
         let len = data.len();
         let r = unsafe { Ref::new(0, data.as_mut_ptr()) };
-        Buffer::new(r, len)
+        unsafe { Buffer::from_parts(r, len) }
     }
 
     // --- Length without the server's `amx_StrLen` ---

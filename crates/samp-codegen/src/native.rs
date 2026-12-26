@@ -188,7 +188,8 @@ pub fn create_native(args: TokenStream, input: TokenStream) -> TokenStream {
                 return 0;
             };
 
-            let mut args = samp::args::Args::new(amx, args);
+            // SAFETY: `args` is the parameter block the VM passed to this native.
+            let mut args = unsafe { samp::args::Args::from_raw(amx, args) };
             #plugin_binding
 
             #args_parsing

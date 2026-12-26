@@ -34,14 +34,34 @@ impl<'a> Args<'a> {
     /// extern "C" fn raw_native(amx: *mut AMX, args: *mut i32) -> i32 {
     ///     # let amx_exports = 0;
     ///     let amx = Amx::new(amx, amx_exports);
-    ///     let mut args = Args::new(&amx, args);
+    ///     let mut args = unsafe { Args::from_raw(&amx, args) };
     ///     let Some(text) = args.next_arg::<AmxString>() else { return 0 };
     ///     println!("RawNative: {}", &*text);
     ///     1
     /// }
     /// ```
+    #[deprecated(
+        since = "3.7.0",
+        note = "safe constructor over an unchecked pointer; use the `unsafe` `Args::from_raw`"
+    )]
+    // Kept safe until the next major so existing code still compiles; the
+    // deprecation points to the `unsafe` replacement.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     #[must_use]
     pub fn new(amx: &'a Amx, params: *const i32) -> Args<'a> {
+        // SAFETY: none — this is the unsoundness the deprecation is about.
+        unsafe { Args::from_raw(amx, params) }
+    }
+
+    /// Builds from the `Amx` and the `args` pointer received by the native.
+    ///
+    /// # Safety
+    /// `params` must point to the parameter block the VM passed to the native
+    /// (or one laid out the same way): `params[0]` holds the argument size in
+    /// bytes, followed by that many bytes of argument cells, all readable for
+    /// as long as the `Args` lives.
+    #[must_use]
+    pub unsafe fn from_raw(amx: &'a Amx, params: *const i32) -> Args<'a> {
         Args {
             amx,
             params,
@@ -99,7 +119,7 @@ mod tests {
     fn count_with_zero_returns_zero() {
         let data: [i32; 1] = [0];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, data.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         assert_eq!(args.count(), 0);
     }
 
@@ -107,7 +127,7 @@ mod tests {
     fn count_with_negative_returns_zero() {
         let data: [i32; 1] = [-8];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, data.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         assert_eq!(args.count(), 0);
     }
 
@@ -116,7 +136,7 @@ mod tests {
         // 3 arguments = 12 bytes (3 * 4)
         let data: [i32; 4] = [12, 100, 200, 300];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, data.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         assert_eq!(args.count(), 3);
     }
 
@@ -124,7 +144,7 @@ mod tests {
     fn get_out_of_bounds_returns_none() {
         let data: [i32; 2] = [4, 42]; // 1 argument
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, data.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         // offset == count should return None
         assert!(args.get::<crate::cell::Ref<i32>>(1).is_none());
     }
@@ -133,7 +153,7 @@ mod tests {
     fn reset_resets_offset() {
         let data: [i32; 1] = [0];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let mut args = Args::new(&amx, data.as_ptr());
+        let mut args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         args.offset = 5;
         args.reset();
         assert_eq!(args.offset, 0);
@@ -155,7 +175,7 @@ mod tests {
             let raw = lcg(&mut seed) as i32; // full i32 range incl. negatives
             let data: [i32; 1] = [raw];
             let amx = Amx::new(std::ptr::null_mut(), 0);
-            let args = Args::new(&amx, data.as_ptr());
+            let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
             let count = args.count();
             if raw <= 0 {
                 assert_eq!(count, 0);
@@ -170,7 +190,7 @@ mod tests {
         // A header claiming 2 args: any index >= 2 must be None, never an OOB read.
         let data: [i32; 3] = [2 * 4, 11, 22];
         let amx = Amx::new(std::ptr::null_mut(), 0);
-        let args = Args::new(&amx, data.as_ptr());
+        let args = unsafe { Args::from_raw(&amx, data.as_ptr()) };
         assert!(args.get::<crate::cell::Ref<i32>>(2).is_none());
         assert!(args.get::<crate::cell::Ref<i32>>(999).is_none());
     }

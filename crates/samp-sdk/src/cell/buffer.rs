@@ -35,8 +35,24 @@ pub struct Buffer<'amx> {
 
 impl<'amx> Buffer<'amx> {
     /// Builds a `Buffer` from the `Ref` to the first cell and its size.
+    #[deprecated(
+        since = "3.7.0",
+        note = "safe constructor trusting an unchecked length; use the `unsafe` `Buffer::from_parts`"
+    )]
     #[must_use]
     pub fn new(reference: Ref<'amx, i32>, len: usize) -> Buffer<'amx> {
+        // SAFETY: none — this is the unsoundness the deprecation is about.
+        unsafe { Buffer::from_parts(reference, len) }
+    }
+
+    /// Builds a `Buffer` from the `Ref` to the first cell and its size.
+    ///
+    /// # Safety
+    /// The `len` cells starting at `reference` must be valid for reads and
+    /// writes for `'amx`; [`as_slice`](Self::as_slice) and
+    /// [`as_mut_slice`](Self::as_mut_slice) cover exactly that range.
+    #[must_use]
+    pub unsafe fn from_parts(reference: Ref<'amx, i32>, len: usize) -> Buffer<'amx> {
         Buffer {
             inner: reference,
             len,
@@ -189,7 +205,9 @@ impl<'amx> UnsizedBuffer<'amx> {
         // No assertion on `len`: it is often a script argument, and the clamp
         // below is the defence.
         let len = len.min(self.max_cells).min(MAX_BUFFER_CELLS);
-        Buffer::new(self.inner, len)
+        // SAFETY: `max_cells` bounds `len` to the VM data region (set by the
+        // constructor's contract), so every cell is inside the allocation.
+        unsafe { Buffer::from_parts(self.inner, len) }
     }
 
     /// Pointer to the first cell.
@@ -213,12 +231,25 @@ impl<'amx> UnsizedBuffer<'amx> {
 
     /// Constructor for tests/benchmarks — not part of the stable API.
     #[doc(hidden)]
+    #[deprecated(
+        since = "3.7.0",
+        note = "leaves `into_sized_buffer` unbounded; use the `unsafe` `UnsizedBuffer::from_parts`"
+    )]
     #[must_use]
     pub fn from_raw_parts(inner: Ref<'amx, i32>) -> Self {
-        UnsizedBuffer {
-            inner,
-            max_cells: usize::MAX,
-        }
+        // SAFETY: none — this is the unsoundness the deprecation is about.
+        unsafe { UnsizedBuffer::from_parts(inner, usize::MAX) }
+    }
+
+    /// Builds an `UnsizedBuffer` whose sized views stop at `max_cells`.
+    ///
+    /// # Safety
+    /// The `max_cells` cells starting at `inner` must be valid for reads and
+    /// writes for `'amx` — [`into_sized_buffer`](Self::into_sized_buffer)
+    /// clamps to that bound and trusts it.
+    #[must_use]
+    pub unsafe fn from_parts(inner: Ref<'amx, i32>, max_cells: usize) -> Self {
+        UnsizedBuffer { inner, max_cells }
     }
 
     /// Sizes the buffer to `max_len` and writes `s` in one call.
@@ -279,7 +310,7 @@ mod tests {
     fn make_buffer(data: &mut Vec<i32>) -> Buffer<'_> {
         let len = data.len();
         let r = make_ref(data);
-        Buffer::new(r, len)
+        unsafe { Buffer::from_parts(r, len) }
     }
 
     fn make_unsized(data: &mut Vec<i32>) -> UnsizedBuffer<'_> {

@@ -13,12 +13,12 @@ use crate::error::AmxError;
 fn make_buffer(data: &mut Vec<i32>) -> Buffer<'_> {
     let len = data.len();
     let r = unsafe { Ref::new(0, data.as_mut_ptr()) };
-    Buffer::new(r, len)
+    unsafe { Buffer::from_parts(r, len) }
 }
 
 fn make_unsized(data: &mut Vec<i32>) -> UnsizedBuffer<'_> {
     let r = unsafe { Ref::new(0, data.as_mut_ptr()) };
-    UnsizedBuffer::from_raw_parts(r)
+    unsafe { UnsizedBuffer::from_parts(r, usize::MAX) }
 }
 
 // --- get_as ---
