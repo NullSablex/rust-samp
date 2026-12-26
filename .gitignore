@@ -8,6 +8,8 @@ target
 .claude
 CLAUDE.md
 ROADMAP.md
+# Local scratch notes — never published
+notes/
 
 # MkDocs build output
 site/
