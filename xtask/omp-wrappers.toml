@@ -575,3 +575,13 @@ module = "timer"
 impl = "Timer"
 library = "Timers"
 skip = ["kill"]  # hand-written as kill_timer
+
+[[interface]]
+class = "ILegacyConfigComponent"
+header = "Server/Components/LegacyConfig/legacyconfig.hpp"
+handle = "ILegacyConfigComponent"
+prefix = "legacy_config"
+module = "legacy_config"
+this = "component"
+impl = "LegacyConfigComponent"
+library = "LegacyConfig"
