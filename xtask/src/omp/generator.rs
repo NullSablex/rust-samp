@@ -269,14 +269,17 @@ impl<'tu> Generator<'tu> {
         Ok(Returns::Small(rust))
     }
 
-    /// `IEventDispatcher<H> &`: the generic handle, typed by its handler.
+    /// `IEventDispatcher<H> &` or `IIndexedEventDispatcher<H> &`: the generic
+    /// handle, typed by its handler.
     fn dispatcher(&mut self, target: Type<'tu>) -> Result<Option<Returns>, Skip> {
         let Some(declaration) = target.get_canonical_type().get_declaration() else {
             return Ok(None);
         };
-        if declaration.get_name().as_deref() != Some("IEventDispatcher") {
-            return Ok(None);
-        }
+        let wrapper = match declaration.get_name().as_deref() {
+            Some("IEventDispatcher") => "EventDispatcher",
+            Some("IIndexedEventDispatcher") => "IndexedEventDispatcher",
+            _ => return Ok(None),
+        };
         let argument = target
             .get_template_argument_types()
             .and_then(|args| args.first().copied().flatten())
@@ -306,7 +309,7 @@ impl<'tu> Generator<'tu> {
             )));
         }
         Ok(Some(Returns::Plain {
-            rust: Rust::ptr(true, Rust::Named(format!("EventDispatcher<{handler}>"))),
+            rust: Rust::ptr(true, Rust::Named(format!("{wrapper}<{handler}>"))),
             neutral: "std::ptr::null_mut()".into(),
         }))
     }

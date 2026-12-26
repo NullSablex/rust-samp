@@ -277,6 +277,15 @@ impl Windows {
         }
     }
 
+    /// The vtable of `class` for its base `base`, from the PDB.
+    fn secondary_vtable(&self, class: &str, base: &str) -> Result<Vec<u32>, String> {
+        self.symbols
+            .as_ref()
+            .and_then(|s| s.vftable_for(class, base))
+            .map(|address| self.pe.vtable_at(address))
+            .ok_or_else(|| format!("no vftable of {class} for {base} in {}", self.name))
+    }
+
     /// Whether the function at `pointer` is `method` by name, by parameters
     /// too for an overload; `None` without a PDB.
     fn holds(&self, pointer: u32, method: &str, signature: &str, overloaded: bool) -> Option<bool> {
@@ -571,7 +580,12 @@ fn check_generated(
                 println!("  SKIP  Itanium: {file} is not in this server");
                 report.skip(slots.len());
             } else {
-                match Elf::open(&server.join(&file))?.vtable(class, count) {
+                let elf = Elf::open(&server.join(&file))?;
+                let vtable = match &entry.subobject {
+                    Some(_) => elf.secondary_vtable(class, methods[0], count),
+                    None => elf.vtable(class, count),
+                };
+                match vtable {
                     Err(why) => {
                         println!("  SKIP  Itanium: {why} in {file}");
                         report.skip(slots.len());
@@ -606,7 +620,11 @@ fn check_generated(
                 continue;
             }
             let windows = Windows::open(&server.join(&file))?;
-            match windows.vtable(class) {
+            let vtable = match &entry.subobject {
+                Some(base) => windows.secondary_vtable(class, base),
+                None => windows.vtable(class),
+            };
+            match vtable {
                 Err(why) => {
                     println!("  SKIP  MSVC: {why} — prove these with examples/omp-showcase");
                     report.skip(slots.len());

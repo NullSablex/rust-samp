@@ -87,6 +87,98 @@ pub unsafe fn event_handler_count<H>(dispatcher: *mut EventDispatcher<H>) -> usi
     call_vtable!(dispatcher.cast::<u8>(), 0, SLOT_COUNT, () -> usize, (), 0)
 }
 
+/// `IIndexedEventDispatcher<H>*` — one handler list per index (an RPC or a
+/// packet id), held by pointer only.
+#[repr(C)]
+pub struct IndexedEventDispatcher<H> {
+    _opaque: [u8; 0],
+    _handler: PhantomData<*mut H>,
+}
+
+// `count()` and `count(index)` are an overload: MSVC emits the pair in reverse
+// declaration order. Both read from `LegacyNetwork` 1.6.7 (symbols on Linux,
+// PDB on Windows).
+#[cfg(not(target_env = "msvc"))]
+const SLOT_INDEXED_COUNT: usize = 0;
+#[cfg(not(target_env = "msvc"))]
+const SLOT_INDEXED_COUNT_AT: usize = 1;
+#[cfg(target_env = "msvc")]
+const SLOT_INDEXED_COUNT: usize = 1;
+#[cfg(target_env = "msvc")]
+const SLOT_INDEXED_COUNT_AT: usize = 0;
+const SLOT_INDEXED_ADD: usize = 2;
+const SLOT_INDEXED_REMOVE: usize = 3;
+
+/// `addEventHandler(handler, index, priority)`: `handler` hears only events
+/// for `index`. `false` means it was already registered there, the index is
+/// out of range, or the dispatcher is null.
+///
+/// # Safety
+/// As for [`add_event_handler`].
+pub unsafe fn add_indexed_event_handler<H>(
+    dispatcher: *mut IndexedEventDispatcher<H>,
+    handler: *mut H,
+    index: usize,
+    priority: i8,
+) -> bool {
+    call_vtable!(
+        dispatcher.cast::<u8>(),
+        0,
+        SLOT_INDEXED_ADD,
+        (*mut u8, usize, i8) -> bool,
+        (handler.cast::<u8>(), index, priority),
+        false
+    )
+}
+
+/// `removeEventHandler(handler, index)`. `false` means it was not registered
+/// for `index`.
+///
+/// # Safety
+/// As for [`add_event_handler`].
+pub unsafe fn remove_indexed_event_handler<H>(
+    dispatcher: *mut IndexedEventDispatcher<H>,
+    handler: *mut H,
+    index: usize,
+) -> bool {
+    call_vtable!(
+        dispatcher.cast::<u8>(),
+        0,
+        SLOT_INDEXED_REMOVE,
+        (*mut u8, usize) -> bool,
+        (handler.cast::<u8>(), index),
+        false
+    )
+}
+
+/// `count()` — how many indices the dispatcher has.
+///
+/// # Safety
+/// `dispatcher` must come from an accessor, or be null.
+#[must_use]
+pub unsafe fn indexed_event_index_count<H>(dispatcher: *mut IndexedEventDispatcher<H>) -> usize {
+    call_vtable!(dispatcher.cast::<u8>(), 0, SLOT_INDEXED_COUNT, () -> usize, (), 0)
+}
+
+/// `count(index)` — how many handlers listen on `index`.
+///
+/// # Safety
+/// `dispatcher` must come from an accessor, or be null.
+#[must_use]
+pub unsafe fn indexed_event_handler_count<H>(
+    dispatcher: *mut IndexedEventDispatcher<H>,
+    index: usize,
+) -> usize {
+    call_vtable!(
+        dispatcher.cast::<u8>(),
+        0,
+        SLOT_INDEXED_COUNT_AT,
+        (usize) -> usize,
+        (index),
+        0
+    )
+}
+
 /// Writes a handler: its vtable for both ABIs, the object the server calls
 /// through, and `DEFAULT`, a vtable whose every entry does what the C++
 /// handler's own body does — nothing, or return its literal. Override the
@@ -250,6 +342,56 @@ mod tests {
         unsafe {
             assert!(!add_event_handler(dispatcher, std::ptr::null_mut(), 0));
             assert_eq!(event_handler_count(dispatcher), 0);
+        }
+    }
+
+    macro_rules! mock {
+        ($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty $body:block) => {
+            #[cfg(not(target_env = "msvc"))]
+            unsafe extern "C" fn $name(_: *mut u8, $($arg: $ty),*) -> $ret $body
+            #[cfg(target_env = "msvc")]
+            unsafe extern "thiscall" fn $name(_: *mut u8, $($arg: $ty),*) -> $ret $body
+        };
+    }
+    mock!(indices() -> usize { 3 });
+    mock!(listeners(index: usize) -> usize { index * 10 });
+    mock!(add_at(handler: *mut Probe, index: usize, priority: i8) -> u32 {
+        u32::from(!handler.is_null() && index == 5 && priority == priority::HIGHEST)
+    });
+    mock!(remove_at(_handler: *mut Probe, index: usize) -> u32 { u32::from(index == 5) });
+
+    #[cfg(not(target_env = "msvc"))]
+    static INDEXED: MockTable<4> = MockTable([
+        indices as *const (),
+        listeners as *const (),
+        add_at as *const (),
+        remove_at as *const (),
+    ]);
+    // MSVC reverses the `count` overloads.
+    #[cfg(target_env = "msvc")]
+    static INDEXED: MockTable<4> = MockTable([
+        listeners as *const (),
+        indices as *const (),
+        add_at as *const (),
+        remove_at as *const (),
+    ]);
+
+    #[test]
+    fn indexed_calls_reach_their_slots_and_pass_the_index() {
+        let mut object = [&raw const INDEXED.0 as *const ()];
+        let dispatcher = (&raw mut object).cast::<IndexedEventDispatcher<Probe>>();
+        let mut probe = Probe;
+        unsafe {
+            assert_eq!(indexed_event_index_count(dispatcher), 3);
+            assert_eq!(indexed_event_handler_count(dispatcher, 4), 40);
+            assert!(add_indexed_event_handler(
+                dispatcher,
+                &raw mut probe,
+                5,
+                priority::HIGHEST
+            ));
+            assert!(remove_indexed_event_handler(dispatcher, &raw mut probe, 5));
+            assert!(!remove_indexed_event_handler(dispatcher, &raw mut probe, 6));
         }
     }
 }

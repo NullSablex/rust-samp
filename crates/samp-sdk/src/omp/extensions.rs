@@ -102,6 +102,50 @@ unsafe fn read_usize(base: *mut u8, offset: usize) -> usize {
     unsafe { base.add(offset).cast::<usize>().read_unaligned() }
 }
 
+/// What the server side's `queryExtension<T>()` answers: the extension map
+/// first, then the virtual `IExtensible::getExtension(UID)` at slot 0.
+///
+/// Components attach per-entity data with `addExtension`, which files it in
+/// the map; the virtual only covers extensions a class provides by overriding
+/// it — `RakNetLegacyNetwork` hands out its `INetworkQueryExtension` base that
+/// way — and returns null otherwise.
+///
+/// # Safety
+/// Same as [`extension`].
+#[must_use]
+pub unsafe fn query_extension(extensible: *mut u8, uid: UID) -> *mut u8 {
+    let attached = unsafe { extension(extensible, uid) };
+    if !attached.is_null() || extensible.is_null() {
+        return attached;
+    }
+    // `getExtension(UID)` is slot 0 of `IExtensible` on both ABIs: it is
+    // declared first and has no overload or destructor before it.
+    crate::omp::vtable::call_vtable!(
+        extensible,
+        0,
+        0,
+        (UID) -> *mut u8,
+        (uid),
+        std::ptr::null_mut()
+    )
+}
+
+/// `NetworkQueryExtension_UID` from `network.hpp`.
+pub const NETWORK_QUERY_EXTENSION_UID: UID = 0xfd46_e147_ea47_4971;
+
+/// The network's `INetworkQueryExtension` — the rules the server browser
+/// shows — or null when the network does not offer one (only the legacy
+/// RakNet network does).
+///
+/// # Safety
+/// `network` must be a live `INetwork`, as `ICore::getNetworks` lists them.
+#[must_use]
+pub unsafe fn network_query_extension(
+    network: *mut crate::omp::generated::INetwork,
+) -> *mut crate::omp::generated::INetworkQueryExtension {
+    unsafe { query_extension(network.cast(), NETWORK_QUERY_EXTENSION_UID).cast() }
+}
+
 /// The `IExtension*` registered under `uid`, or null.
 ///
 /// # Safety

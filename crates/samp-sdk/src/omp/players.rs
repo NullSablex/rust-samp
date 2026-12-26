@@ -85,10 +85,6 @@ slots! {
 pub(crate) const SLOT_POOL_GET: usize = 0;
 pub(crate) const SLOT_POOL_BOUNDS: usize = 1;
 
-/// `IExtensible::getExtension(UID)` — slot [0] of every entity's primary
-/// vtable, since `IExtensible` is the first base and declares it first.
-const SLOT_GET_EXTENSION: usize = 0;
-
 /// Slots inside the `IEntity` vtable. It declares no destructor, so the
 /// numbering is identical on both ABIs.
 pub(crate) const SLOT_ENTITY_GET_ID: usize = 0;
@@ -583,18 +579,7 @@ pub unsafe fn all_players(pool: *mut IPlayerPool) -> Vec<*mut IPlayer> {
 /// `player` must be a live `IPlayer`.
 #[must_use]
 pub unsafe fn player_extension(player: *mut IPlayer, uid: UID) -> *mut u8 {
-    let attached = unsafe { super::extensions::extension(player.cast::<u8>(), uid) };
-    if !attached.is_null() {
-        return attached;
-    }
-    call_vtable!(
-        player.cast::<u8>(),
-        0,
-        SLOT_GET_EXTENSION,
-        (UID) -> *mut u8,
-        (uid),
-        std::ptr::null_mut()
-    )
+    unsafe { super::extensions::query_extension(player.cast::<u8>(), uid) }
 }
 
 /// `IPlayer::sendClientMessage(const Colour&, StringView)` — a chat line for

@@ -334,6 +334,142 @@ impl VirtualReturn for NetworkID {
     }
 }
 
+/// `NetworkStats` in `network.hpp`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NetworkStats {
+    /// `connectionStartTime`.
+    pub connection_start_time: u32,
+    /// `messageSendBuffer`.
+    pub message_send_buffer: u32,
+    /// `messagesSent`.
+    pub messages_sent: u32,
+    /// `totalBytesSent`.
+    pub total_bytes_sent: u32,
+    /// `acknowlegementsSent`.
+    pub acknowlegements_sent: u32,
+    /// `acknowlegementsPending`.
+    pub acknowlegements_pending: u32,
+    /// `messagesOnResendQueue`.
+    pub messages_on_resend_queue: u32,
+    /// `messageResends`.
+    pub message_resends: u32,
+    /// `messagesTotalBytesResent`.
+    pub messages_total_bytes_resent: u32,
+    /// `packetloss`.
+    pub packetloss: f32,
+    /// `messagesReceived`.
+    pub messages_received: u32,
+    /// `messagesReceivedPerSecond`.
+    pub messages_received_per_second: u32,
+    /// `bytesReceived`.
+    pub bytes_received: u32,
+    /// `acknowlegementsReceived`.
+    pub acknowlegements_received: u32,
+    /// `duplicateAcknowlegementsReceived`.
+    pub duplicate_acknowlegements_received: u32,
+    /// `bitsPerSecond`.
+    pub bits_per_second: f64,
+    /// `bpsSent`.
+    pub bps_sent: f64,
+    /// `bpsReceived`.
+    pub bps_received: f64,
+    /// `isActive`.
+    pub is_active: bool,
+    /// `connectMode`.
+    pub connect_mode: i32,
+    /// `connectionElapsedTime`.
+    pub connection_elapsed_time: u32,
+}
+
+impl Default for NetworkStats {
+    /// The C++ struct's own defaults.
+    fn default() -> Self {
+        Self {
+            connection_start_time: 0,
+            message_send_buffer: 0,
+            messages_sent: 0,
+            total_bytes_sent: 0,
+            acknowlegements_sent: 0,
+            acknowlegements_pending: 0,
+            messages_on_resend_queue: 0,
+            message_resends: 0,
+            messages_total_bytes_resent: 0,
+            packetloss: 0.0,
+            messages_received: 0,
+            messages_received_per_second: 0,
+            bytes_received: 0,
+            acknowlegements_received: 0,
+            duplicate_acknowlegements_received: 0,
+            bits_per_second: 0.0,
+            bps_sent: 0.0,
+            bps_received: 0.0,
+            is_active: false,
+            connect_mode: 0,
+            connection_elapsed_time: 0,
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86", target_os = "linux"))]
+const _: () = {
+    assert!(std::mem::size_of::<NetworkStats>() == 96);
+    assert!(std::mem::offset_of!(NetworkStats, connection_start_time) == 0);
+    assert!(std::mem::offset_of!(NetworkStats, message_send_buffer) == 4);
+    assert!(std::mem::offset_of!(NetworkStats, messages_sent) == 8);
+    assert!(std::mem::offset_of!(NetworkStats, total_bytes_sent) == 12);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_sent) == 16);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_pending) == 20);
+    assert!(std::mem::offset_of!(NetworkStats, messages_on_resend_queue) == 24);
+    assert!(std::mem::offset_of!(NetworkStats, message_resends) == 28);
+    assert!(std::mem::offset_of!(NetworkStats, messages_total_bytes_resent) == 32);
+    assert!(std::mem::offset_of!(NetworkStats, packetloss) == 36);
+    assert!(std::mem::offset_of!(NetworkStats, messages_received) == 40);
+    assert!(std::mem::offset_of!(NetworkStats, messages_received_per_second) == 44);
+    assert!(std::mem::offset_of!(NetworkStats, bytes_received) == 48);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_received) == 52);
+    assert!(std::mem::offset_of!(NetworkStats, duplicate_acknowlegements_received) == 56);
+    assert!(std::mem::offset_of!(NetworkStats, bits_per_second) == 60);
+    assert!(std::mem::offset_of!(NetworkStats, bps_sent) == 68);
+    assert!(std::mem::offset_of!(NetworkStats, bps_received) == 76);
+    assert!(std::mem::offset_of!(NetworkStats, is_active) == 84);
+    assert!(std::mem::offset_of!(NetworkStats, connect_mode) == 88);
+    assert!(std::mem::offset_of!(NetworkStats, connection_elapsed_time) == 92);
+};
+
+#[cfg(all(target_arch = "x86", target_env = "msvc"))]
+const _: () = {
+    assert!(std::mem::size_of::<NetworkStats>() == 104);
+    assert!(std::mem::offset_of!(NetworkStats, connection_start_time) == 0);
+    assert!(std::mem::offset_of!(NetworkStats, message_send_buffer) == 4);
+    assert!(std::mem::offset_of!(NetworkStats, messages_sent) == 8);
+    assert!(std::mem::offset_of!(NetworkStats, total_bytes_sent) == 12);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_sent) == 16);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_pending) == 20);
+    assert!(std::mem::offset_of!(NetworkStats, messages_on_resend_queue) == 24);
+    assert!(std::mem::offset_of!(NetworkStats, message_resends) == 28);
+    assert!(std::mem::offset_of!(NetworkStats, messages_total_bytes_resent) == 32);
+    assert!(std::mem::offset_of!(NetworkStats, packetloss) == 36);
+    assert!(std::mem::offset_of!(NetworkStats, messages_received) == 40);
+    assert!(std::mem::offset_of!(NetworkStats, messages_received_per_second) == 44);
+    assert!(std::mem::offset_of!(NetworkStats, bytes_received) == 48);
+    assert!(std::mem::offset_of!(NetworkStats, acknowlegements_received) == 52);
+    assert!(std::mem::offset_of!(NetworkStats, duplicate_acknowlegements_received) == 56);
+    assert!(std::mem::offset_of!(NetworkStats, bits_per_second) == 64);
+    assert!(std::mem::offset_of!(NetworkStats, bps_sent) == 72);
+    assert!(std::mem::offset_of!(NetworkStats, bps_received) == 80);
+    assert!(std::mem::offset_of!(NetworkStats, is_active) == 88);
+    assert!(std::mem::offset_of!(NetworkStats, connect_mode) == 92);
+    assert!(std::mem::offset_of!(NetworkStats, connection_elapsed_time) == 96);
+};
+
+impl VirtualReturn for NetworkStats {
+    type Raw = Self;
+    fn from_raw(raw: Self) -> Self {
+        raw
+    }
+}
+
 /// `ObjectAttachmentData` in `Server/Components/Objects/objects.hpp`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -584,7 +720,7 @@ impl VirtualReturn for PeerAddress {
 #[derive(Clone, Copy)]
 pub struct PeerNetworkData {
     /// `network`.
-    pub network: *mut std::ffi::c_void,
+    pub network: *mut INetwork,
     /// `networkID`.
     pub network_id: NetworkID,
 }
@@ -1494,3 +1630,6 @@ impl VirtualReturn for WeaponSlotData {
         raw
     }
 }
+
+// What the generator did not mirror, and why.
+// skipped: `NetworkBitStream` — has no fields

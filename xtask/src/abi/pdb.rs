@@ -99,6 +99,15 @@ impl Symbols {
         }
     }
 
+    /// The address of `class`'s vftable for its base `base`.
+    pub fn vftable_for(&self, class: &str, base: &str) -> Option<u32> {
+        self.vftables
+            .get(class)?
+            .iter()
+            .find(|(b, _)| b.as_deref() == Some(base))
+            .map(|(_, address)| *address)
+    }
+
     /// Every name the function at `address` goes by.
     pub fn names_at(&self, address: u32) -> &[String] {
         self.functions.get(&address).map_or(&[], Vec::as_slice)

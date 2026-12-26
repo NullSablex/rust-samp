@@ -108,7 +108,7 @@ virtual_fns! {
     #[must_use]
     pub fn core_networks(
         core: ICore,
-    ) -> *const FlatSet<std::ffi::c_void> = [0, SLOT_GET_NETWORKS] or std::ptr::null();
+    ) -> *const FlatSet<INetwork> = [0, SLOT_GET_NETWORKS] or std::ptr::null();
 
     /// `unsigned int ICore::getTickCount()`.
     ///

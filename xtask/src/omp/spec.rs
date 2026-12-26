@@ -32,6 +32,11 @@ pub struct Interface {
     pub implementor: String,
     /// The binary holding that class.
     pub library: String,
+    /// The base of `impl` whose vtable holds the methods, when it is not the
+    /// primary one: an interface the class implements alongside its main
+    /// one, as `RakNetLegacyNetwork` implements `INetworkQueryExtension`.
+    #[serde(default)]
+    pub subobject: Option<String>,
     /// Methods a hand-written wrapper covers under another name.
     #[serde(default)]
     pub skip: Vec<String>,

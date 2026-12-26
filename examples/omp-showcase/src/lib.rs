@@ -278,6 +278,77 @@ unsafe fn timers(report: &mut Report) {
 
 /// The config: raw pointers back, a `Span` filled, a callback object called,
 /// and a `BanEntry` — `HybridString`s inside — by reference.
+/// The legacy network: found among `ICore::getNetworks`, its query extension
+/// (a secondary base handed out by the virtual `getExtension`) adding and
+/// removing a rule, and a handler on one RPC id of an indexed dispatcher.
+unsafe fn network(report: &mut Report) {
+    static VTABLE: omp::SingleNetworkInHandlerVTable = omp::SingleNetworkInHandlerVTable::DEFAULT;
+
+    let Some(core) = samp::plugin::omp_core() else {
+        return;
+    };
+    let networks = unsafe { omp::flat_set_entries(omp::core_networks(core)) };
+    let legacy = networks
+        .iter()
+        .copied()
+        .find(|&n| unsafe { omp::network_network_type(n) } == 0);
+    report.check(
+        "core_networks (RakNet legacy)",
+        legacy.is_some(),
+        networks.len(),
+    );
+    let Some(network) = legacy else {
+        return;
+    };
+
+    let query = unsafe { omp::extensions::network_query_extension(network) };
+    report.check("network_query_extension", !query.is_null(), "null");
+    if !query.is_null() {
+        let rule = StringView::of("rust-samp");
+        unsafe {
+            let added = omp::network_query_add_rule(query, rule, StringView::of("showcase"));
+            report.check("network_query_add_rule", added, "refused");
+            report.check(
+                "network_query_is_valid_rule",
+                omp::network_query_is_valid_rule(query, rule),
+                "absent after add",
+            );
+            report.check(
+                "network_query_remove_rule",
+                omp::network_query_remove_rule(query, rule)
+                    && !omp::network_query_is_valid_rule(query, rule),
+                "still there",
+            );
+        }
+    }
+
+    let dispatcher = unsafe { omp::network_per_rpc_in_event_dispatcher(network) };
+    let indices = unsafe { omp::indexed_event_index_count(dispatcher) };
+    report.check("indexed_event_index_count (per RPC)", indices > 0, indices);
+    // Any RPC id the dispatcher covers: the handler is removed straight away,
+    // and leaked so no late call can reach freed memory.
+    let id = indices.saturating_sub(1);
+    let handler = Box::leak(Box::new(omp::SingleNetworkInHandler::new(
+        &raw const VTABLE,
+    )));
+    let before = unsafe { omp::indexed_event_handler_count(dispatcher, id) };
+    unsafe {
+        let added = omp::add_indexed_event_handler(dispatcher, handler, id, omp::priority::DEFAULT);
+        let during = omp::indexed_event_handler_count(dispatcher, id);
+        report.check(
+            "add_indexed_event_handler",
+            added && during == before + 1,
+            (added, before, during),
+        );
+        report.check(
+            "remove_indexed_event_handler",
+            omp::remove_indexed_event_handler(dispatcher, handler, id)
+                && omp::indexed_event_handler_count(dispatcher, id) == before,
+            "still registered",
+        );
+    }
+}
+
 unsafe fn config(report: &mut Report) {
     let Some(core) = samp::plugin::omp_core() else {
         return;
@@ -552,6 +623,7 @@ unsafe fn exercise(report: &mut Report) -> Option<Npc> {
     report.check("add_event_handler (player pool)", pool_handler, "refused");
     unsafe { config(report) };
     unsafe { timers(report) };
+    unsafe { network(report) };
     let (npc_handler, object_handler) = unsafe { events::register() };
     report.check("add_event_handler (NPC)", npc_handler, "refused");
     report.check("add_event_handler (object)", object_handler, "refused");

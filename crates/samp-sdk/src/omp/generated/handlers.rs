@@ -137,6 +137,36 @@ event_handler! {
 }
 
 event_handler! {
+    /// `NetworkEventHandler` in `network.hpp`.
+    NetworkHandlerVTable for NetworkHandler {
+        /// `void onPeerConnect(IPlayer &)`.
+        on_peer_connect: fn(*mut IPlayer) = (),
+        /// `void onPeerDisconnect(IPlayer &, PeerDisconnectReason)`.
+        on_peer_disconnect: fn(*mut IPlayer, i32) = (),
+    }
+}
+
+event_handler! {
+    /// `NetworkInEventHandler` in `network.hpp`.
+    NetworkInHandlerVTable for NetworkInHandler {
+        /// `bool onReceivePacket(IPlayer &, int, NetworkBitStream &)`.
+        on_receive_packet: fn(*mut IPlayer, i32, *mut std::ffi::c_void) -> bool = true,
+        /// `bool onReceiveRPC(IPlayer &, int, NetworkBitStream &)`.
+        on_receive_rpc: fn(*mut IPlayer, i32, *mut std::ffi::c_void) -> bool = true,
+    }
+}
+
+event_handler! {
+    /// `NetworkOutEventHandler` in `network.hpp`.
+    NetworkOutHandlerVTable for NetworkOutHandler {
+        /// `bool onSendPacket(IPlayer *, int, NetworkBitStream &)`.
+        on_send_packet: fn(*mut IPlayer, i32, *mut std::ffi::c_void) -> bool = true,
+        /// `bool onSendRPC(IPlayer *, int, NetworkBitStream &)`.
+        on_send_rpc: fn(*mut IPlayer, i32, *mut std::ffi::c_void) -> bool = true,
+    }
+}
+
+event_handler! {
     /// `ObjectEventHandler` in `Server/Components/Objects/objects.hpp`.
     ObjectHandlerVTable for ObjectHandler {
         /// `void onMoved(IObject &)`.
@@ -211,6 +241,22 @@ event_handler! {
         on_pool_entry_created: fn(*mut IPlayer) = (),
         /// `void onPoolEntryDestroyed(IPlayer &)`.
         on_pool_entry_destroyed: fn(*mut IPlayer) = (),
+    }
+}
+
+event_handler! {
+    /// `SingleNetworkInEventHandler` in `network.hpp`.
+    SingleNetworkInHandlerVTable for SingleNetworkInHandler {
+        /// `bool onReceive(IPlayer &, NetworkBitStream &)`.
+        on_receive: fn(*mut IPlayer, *mut std::ffi::c_void) -> bool = true,
+    }
+}
+
+event_handler! {
+    /// `SingleNetworkOutEventHandler` in `network.hpp`.
+    SingleNetworkOutHandlerVTable for SingleNetworkOutHandler {
+        /// `bool onSend(IPlayer *, NetworkBitStream &)`.
+        on_send: fn(*mut IPlayer, *mut std::ffi::c_void) -> bool = true,
     }
 }
 

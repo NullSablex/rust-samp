@@ -20,6 +20,8 @@
 #   library the binary holding it (`Objects` for components/Objects.so|.dll,
 #           `omp-server` for the server itself); `cargo xtask
 #           check-abi --generated` reads the real vtable there
+#   subobject  optional: the base of `impl` whose vtable holds the methods,
+#           when it is not the primary one
 
 
 [[interface]]
@@ -585,3 +587,33 @@ module = "legacy_config"
 this = "component"
 impl = "LegacyConfigComponent"
 library = "LegacyConfig"
+
+[[interface]]
+class = "INetwork"
+header = "network.hpp"
+handle = "INetwork"
+prefix = "network"
+module = "network"
+impl = "RakNetLegacyNetwork"
+library = "LegacyNetwork"
+
+[[interface]]
+class = "INetworkComponent"
+header = "network.hpp"
+handle = "INetworkComponent"
+prefix = "network_component"
+module = "network_component"
+this = "component"
+impl = "RakNetLegacyNetworkComponent"
+library = "LegacyNetwork"
+
+[[interface]]
+class = "INetworkQueryExtension"
+header = "network.hpp"
+handle = "INetworkQueryExtension"
+prefix = "network_query"
+module = "network_query"
+this = "query"
+impl = "RakNetLegacyNetwork"
+library = "LegacyNetwork"
+subobject = "INetworkQueryExtension"
