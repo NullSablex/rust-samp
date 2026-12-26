@@ -188,6 +188,7 @@ pub fn unload() {
     // After `on_unload`, so a plugin can shut its pools down with its own
     // grace first; then nothing of the plugin may keep running past unload.
     crate::worker::shutdown_all(crate::worker::UNLOAD_GRACE);
+    crate::logger::shutdown();
     crate::logger::flush_server_backlog();
 }
 

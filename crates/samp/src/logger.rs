@@ -20,11 +20,13 @@
 //! [`enable_logger_with!`]: crate::enable_logger_with
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 use log::{LevelFilter, Log, Metadata, Record};
 use time::OffsetDateTime;
@@ -641,6 +643,22 @@ pub fn flush() {
     log::Log::flush(logger);
 }
 
+/// Writes out what is queued and stops the logger's writer thread; later lines
+/// are written synchronously. The SDK calls it at unload, after the worker
+/// pools: no thread of the plugin may outlive its code.
+pub(crate) fn shutdown() {
+    let ptr = INSTANCE.load(Ordering::Acquire);
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: as in `flush`: leaked for 'static, never written again.
+    unsafe { &*ptr }.stop_writer();
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 // ---------------------------------------------------------------------------
 // Installer
 // ---------------------------------------------------------------------------
@@ -712,12 +730,13 @@ pub fn install(config: LoggerConfig) -> Result<(), InstallError> {
         compress_archives,
         sinks,
         state: Mutex::new(LoggerState {
-            file: Some(file),
+            file: Some(BufWriter::new(file)),
             current_size: initial_size,
             file_write_reported: false,
             next_archive_index,
         }),
         clock: Clock::new(),
+        writer: Mutex::new(None),
     });
 
     set_level(level);
@@ -729,6 +748,9 @@ pub fn install(config: LoggerConfig) -> Result<(), InstallError> {
         INSTALLED.store(false, Ordering::Release);
         InstallError::AlreadyInstalled
     })?;
+    // SAFETY: `log::set_boxed_logger` leaked the box, so it lives for 'static.
+    let logger: &'static LoggerImpl = unsafe { &*logger_ptr };
+    logger.start_writer();
 
     print_banner_inner(&banner);
 
@@ -753,7 +775,28 @@ struct LoggerImpl {
     sinks: Vec<Box<dyn Sink>>,
     state: Mutex<LoggerState>,
     clock: Clock,
+    /// The thread that does the file I/O, off the server's main thread.
+    /// `None` before it starts and after [`shutdown`]: lines are then written
+    /// synchronously.
+    writer: Mutex<Option<Writer>>,
 }
+
+/// A message for the writer thread.
+enum Message {
+    Line(String),
+    /// Flush everything queued before it, then acknowledge.
+    Flush(SyncSender<()>),
+}
+
+struct Writer {
+    queue: SyncSender<Message>,
+    thread: JoinHandle<()>,
+}
+
+/// Lines queued for the writer before `log` waits for room. Waiting, rather
+/// than dropping, keeps every line; only a disk stalled for this many lines
+/// makes the server wait for it.
+const WRITER_QUEUE: usize = 8192;
 
 /// The timestamp of each line, rebuilt once per second.
 ///
@@ -812,7 +855,9 @@ impl Clock {
 }
 
 struct LoggerState {
-    file: Option<File>,
+    /// Buffered: the writer thread flushes once the queue runs dry, so a burst
+    /// of lines costs one `write` instead of one per line.
+    file: Option<BufWriter<File>>,
     current_size: u64,
     /// `true` once a file-write failure has been surfaced to the server
     /// console. Prevents one transient I/O glitch from spamming the log
@@ -964,6 +1009,33 @@ impl Log for LoggerImpl {
         let mut line = apply_format(&self.file_format, None, &timestamp, level, &message);
         line.push('\n');
 
+        self.enqueue(line);
+
+        // Forward to plugin-supplied external sinks (Sentry, OTLP, custom
+        // backends). Empty by default — the SDK never registers a sink.
+        if !self.sinks.is_empty() {
+            let sink_record = SinkRecord {
+                timestamp: &timestamp,
+                level: record.level(),
+                target: record.target(),
+                message: &message,
+                prefix: &self.prefix,
+            };
+            for sink in &self.sinks {
+                sink.emit(&sink_record);
+            }
+        }
+    }
+
+    fn flush(&self) {
+        self.flush_all();
+    }
+}
+
+impl LoggerImpl {
+    /// Appends `line` to the file, rotating first when it would not fit.
+    /// Runs on the writer thread, or inline when there is none.
+    fn write_line(&self, line: &str) {
         let mut state = match self.state.lock() {
             Ok(s) => s,
             Err(p) => p.into_inner(),
@@ -991,33 +1063,82 @@ impl Log for LoggerImpl {
                 }
             }
         }
-
-        // Forward to plugin-supplied external sinks (Sentry, OTLP, custom
-        // backends). Empty by default — the SDK never registers a sink.
-        if !self.sinks.is_empty() {
-            let sink_record = SinkRecord {
-                timestamp: &timestamp,
-                level: record.level(),
-                target: record.target(),
-                message: &message,
-                prefix: &self.prefix,
-            };
-            for sink in &self.sinks {
-                sink.emit(&sink_record);
-            }
-        }
     }
 
-    fn flush(&self) {
-        if let Ok(mut state) = self.state.lock()
-            && let Some(file) = state.file.as_mut()
-        {
+    /// Hands `line` to the writer thread, or writes it now without one.
+    fn enqueue(&self, line: String) {
+        let queue = lock(&self.writer).as_ref().map(|w| w.queue.clone());
+        let line = match queue {
+            Some(queue) => match queue.send(Message::Line(line)) {
+                Ok(()) => return,
+                // The thread is gone: write it here instead of losing it.
+                Err(std::sync::mpsc::SendError(Message::Line(line))) => line,
+                Err(_) => return,
+            },
+            None => line,
+        };
+        self.write_line(&line);
+        self.flush_file();
+    }
+
+    fn flush_file(&self) {
+        if let Some(file) = lock(&self.state).file.as_mut() {
             let _ = file.flush();
         }
     }
-}
 
-impl LoggerImpl {
+    fn start_writer(&'static self) {
+        let (queue, inbox) = sync_channel(WRITER_QUEUE);
+        let spawned = std::thread::Builder::new()
+            .name("samp-logger".into())
+            .spawn(move || self.run_writer(&inbox));
+        // Without the thread, lines are written inline: slower, not lost.
+        if let Ok(thread) = spawned {
+            *lock(&self.writer) = Some(Writer { queue, thread });
+        }
+    }
+
+    fn run_writer(&self, inbox: &Receiver<Message>) {
+        while let Ok(first) = inbox.recv() {
+            let mut next = Some(first);
+            // Drain what is queued, then flush once.
+            while let Some(message) = next {
+                match message {
+                    Message::Line(line) => self.write_line(&line),
+                    Message::Flush(done) => {
+                        self.flush_file();
+                        let _ = done.send(());
+                    }
+                }
+                next = inbox.try_recv().ok();
+            }
+            self.flush_file();
+        }
+    }
+
+    /// Waits until every line logged so far is on disk.
+    fn flush_all(&self) {
+        let queue = lock(&self.writer).as_ref().map(|w| w.queue.clone());
+        if let Some(queue) = queue {
+            let (done, wait) = sync_channel(1);
+            if queue.send(Message::Flush(done)).is_ok() {
+                let _ = wait.recv();
+                return;
+            }
+        }
+        self.flush_file();
+    }
+
+    /// Stops the writer thread after it has written everything queued.
+    fn stop_writer(&self) {
+        let writer = lock(&self.writer).take();
+        if let Some(Writer { queue, thread }) = writer {
+            drop(queue);
+            let _ = thread.join();
+        }
+        self.flush_file();
+    }
+
     /// Closes the active file, moves it into the archive directory and
     /// reopens a fresh one. Two strategies depending on `rotation.keep`:
     ///
@@ -1131,7 +1252,7 @@ impl LoggerImpl {
             .open(&self.path)
         {
             Ok(file) => {
-                state.file = Some(file);
+                state.file = Some(BufWriter::new(file));
                 state.current_size = 0;
             }
             Err(e) => self.report_file_error(state, "reopen", &e),
@@ -1452,6 +1573,112 @@ mod tests {
     fn clear_backlog() {
         SERVER_BACKLOG.lock().unwrap().clear();
         SERVER_BACKLOG_DROPPED.store(0, Ordering::Relaxed);
+    }
+
+    /// A logger writing to `dir`, leaked as `install` does, with rotation at
+    /// `max_bytes` keeping two archives.
+    fn file_logger(dir: &Path, max_bytes: u64) -> &'static LoggerImpl {
+        let path = dir.join("t.log");
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        Box::leak(Box::new(LoggerImpl {
+            prefix: "[t]".into(),
+            also_to_server: false,
+            rotation: Some(Rotation {
+                max_bytes,
+                keep: Some(2),
+            }),
+            path,
+            filename: "t.log".into(),
+            archive_directory: dir.join("archive"),
+            file_format: "{message}".into(),
+            server_format: "{message}".into(),
+            #[cfg(feature = "compression")]
+            compress_archives: false,
+            sinks: Vec::new(),
+            state: Mutex::new(LoggerState {
+                file: Some(BufWriter::new(file)),
+                current_size: 0,
+                file_write_reported: false,
+                next_archive_index: 1,
+            }),
+            clock: Clock::new(),
+            writer: Mutex::new(None),
+        }))
+    }
+
+    fn emit(logger: &LoggerImpl, message: &str) {
+        logger.log(
+            &Record::builder()
+                .args(format_args!("{message}"))
+                .level(log::Level::Error)
+                .build(),
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "file I/O is outside Miri's isolation")]
+    fn the_writer_thread_writes_every_line_in_order_and_stops_cleanly() {
+        let _g = crate::test_support::exclusive();
+        let dir = std::env::temp_dir().join(format!("samp-logger-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let logger = file_logger(&dir, u64::MAX);
+        let previous = level();
+        set_level(LevelFilter::Trace);
+
+        logger.start_writer();
+        for i in 0..500 {
+            emit(logger, &format!("line {i}"));
+        }
+        logger.flush_all();
+        let text = fs::read_to_string(dir.join("t.log")).unwrap();
+        let expected: String = (0..500).map(|i| format!("line {i}\n")).collect();
+        assert_eq!(text, expected);
+
+        // After the thread stops, lines are written inline, not lost.
+        logger.stop_writer();
+        emit(logger, "after");
+        assert!(
+            fs::read_to_string(dir.join("t.log"))
+                .unwrap()
+                .ends_with("after\n")
+        );
+
+        set_level(previous);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "file I/O is outside Miri's isolation")]
+    fn rotation_still_happens_on_the_writer_thread() {
+        let _g = crate::test_support::exclusive();
+        let dir = std::env::temp_dir().join(format!("samp-logger-rot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let logger = file_logger(&dir, 20);
+        let previous = level();
+        set_level(LevelFilter::Trace);
+
+        logger.start_writer();
+        for i in 0..4 {
+            emit(logger, &format!("0123456789-{i}"));
+        }
+        logger.stop_writer();
+
+        assert_eq!(
+            fs::read_to_string(dir.join("t.log")).unwrap(),
+            "0123456789-3\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("archive/t.log.1")).unwrap(),
+            "0123456789-2\n"
+        );
+        set_level(previous);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
