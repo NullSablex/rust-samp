@@ -28,7 +28,7 @@ mod render;
 mod sdk;
 pub mod spec;
 mod types;
-mod vtables;
+pub(crate) mod vtables;
 mod wrappers;
 
 use std::collections::BTreeSet;

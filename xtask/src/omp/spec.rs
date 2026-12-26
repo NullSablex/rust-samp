@@ -38,6 +38,36 @@ pub struct Interface {
     /// `method(ParamTypes)` -> the name each overload is wrapped under.
     #[serde(default)]
     pub overloads: BTreeMap<String, String>,
+    /// `method(ParamTypes)` -> the first server release that has it. On an
+    /// older server the wrapper answers with its neutral value.
+    #[serde(default)]
+    pub since: BTreeMap<String, String>,
+    /// `method(ParamTypes)` -> the slot it had before a release moved it.
+    #[serde(default)]
+    pub older_slots: BTreeMap<String, OlderSlot>,
+}
+
+/// Where a method sat before the release `before` moved it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OlderSlot {
+    /// The first release with the current slot.
+    pub before: String,
+    pub itanium: usize,
+    pub msvc: usize,
+}
+
+/// `"1.6.7"` as `(1, 6, 7)`.
+pub fn release(text: &str) -> Result<(u8, u8, u8)> {
+    let parts: Vec<u8> = text
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("`{text}` is not a release like 1.6.7"))?;
+    match parts[..] {
+        [major, minor, patch] => Ok((major, minor, patch)),
+        _ => bail!("`{text}` is not a release like 1.6.7"),
+    }
 }
 
 impl Interface {
@@ -78,6 +108,13 @@ fn check(interfaces: &[Interface]) -> Result<()> {
         }
         if !classes.insert(&entry.class) {
             bail!("{} is listed twice", entry.class);
+        }
+        for text in entry
+            .since
+            .values()
+            .chain(entry.older_slots.values().map(|o| &o.before))
+        {
+            release(text).with_context(|| entry.class.clone())?;
         }
         if !modules.insert(&entry.module) {
             bail!(

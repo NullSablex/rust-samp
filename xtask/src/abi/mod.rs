@@ -36,6 +36,9 @@ pub struct Options {
     pub linux: Option<PathBuf>,
     pub win: Option<PathBuf>,
     pub generated: bool,
+    /// The release of the servers checked, e.g. `1.5.8`: methods newer than
+    /// it are left out and moved ones are checked at their older slot.
+    pub release: Option<String>,
 }
 
 /// Tallies the checks and prints each one.
@@ -127,7 +130,13 @@ pub fn run(options: &Options) -> Result<bool> {
         report.skip(1);
     }
     if options.generated {
-        check_generated(repo, linux.as_deref(), win.as_deref(), &mut report)?;
+        check_generated(
+            repo,
+            linux.as_deref(),
+            win.as_deref(),
+            options.release.as_deref(),
+            &mut report,
+        )?;
     }
 
     println!();
@@ -500,9 +509,11 @@ fn check_generated(
     repo: &Path,
     linux: Option<&Path>,
     win: Option<&Path>,
+    release: Option<&str>,
     report: &mut Report,
 ) -> Result<()> {
     let spec = crate::omp::spec::load(&repo.join("xtask/omp-wrappers.toml"))?;
+    let release = release.map(crate::omp::spec::release).transpose()?;
     let generated = repo.join("crates/samp-sdk/src/omp/generated");
     let bytes = ArgBytes::new(&source::mirrored_sizes(&generated.join("structs.rs"))?);
     for entry in &spec {
@@ -510,9 +521,32 @@ fn check_generated(
         if !path.exists() {
             continue;
         }
-        let slots = source::generated_slots(&path)?;
         let (library, class) = (&entry.library, &entry.implementor);
         println!("\nGenerated `{}` — {class} in {library}", entry.module);
+        let mut slots = Vec::new();
+        for mut slot in source::generated_slots(&path)? {
+            let key = crate::omp::vtables::key_of(slot.doc.trim().trim_matches('`'));
+            if let Some(release) = release {
+                let since = entry.since.get(&key).map(|t| crate::omp::spec::release(t));
+                if let Some(since) = since.transpose()?
+                    && since > release
+                {
+                    println!(
+                        "  SKIP  {key}: added in {}.{}.{}",
+                        since.0, since.1, since.2
+                    );
+                    report.skip(1);
+                    continue;
+                }
+                if let Some(older) = entry.older_slots.get(&key)
+                    && crate::omp::spec::release(&older.before)? > release
+                {
+                    slot.itanium = older.itanium;
+                    slot.msvc = older.msvc;
+                }
+            }
+            slots.push(slot);
+        }
         if slots.is_empty() {
             println!("  (nothing generated)");
             continue;
@@ -531,24 +565,31 @@ fn check_generated(
                 format!("components/{library}.so")
             };
             let count = slots.iter().map(|s| s.itanium).max().unwrap_or(0) + 1;
-            match Elf::open(&server.join(&file))?.vtable(class, count) {
-                Err(why) => {
-                    println!("  SKIP  Itanium: {why} in {file}");
-                    report.skip(slots.len());
-                }
-                Ok(vtable) => {
-                    for (slot, signature) in slots.iter().zip(&signatures) {
-                        let method = method_name(signature);
-                        let found = vtable.get(slot.itanium).map_or("", String::as_str);
-                        let mut ok = found.contains(&format!("::{method}("));
-                        if ok && overloaded(method) {
-                            ok = same_params(signature, found);
+            // Older servers ship fewer components (NPCs arrived in 1.5.8):
+            // a missing one is a gap in that release, not a failure.
+            if !server.join(&file).exists() {
+                println!("  SKIP  Itanium: {file} is not in this server");
+                report.skip(slots.len());
+            } else {
+                match Elf::open(&server.join(&file))?.vtable(class, count) {
+                    Err(why) => {
+                        println!("  SKIP  Itanium: {why} in {file}");
+                        report.skip(slots.len());
+                    }
+                    Ok(vtable) => {
+                        for (slot, signature) in slots.iter().zip(&signatures) {
+                            let method = method_name(signature);
+                            let found = vtable.get(slot.itanium).map_or("", String::as_str);
+                            let mut ok = found.contains(&format!("::{method}("));
+                            if ok && overloaded(method) {
+                                ok = same_params(signature, found);
+                            }
+                            report.check(
+                                &format!("Itanium [{}] {method}", slot.itanium),
+                                Some(true),
+                                ok.then_some(true),
+                            );
                         }
-                        report.check(
-                            &format!("Itanium [{}] {method}", slot.itanium),
-                            Some(true),
-                            ok.then_some(true),
-                        );
                     }
                 }
             }
@@ -559,6 +600,11 @@ fn check_generated(
             } else {
                 format!("components/{library}.dll")
             };
+            if !server.join(&file).exists() {
+                println!("  SKIP  MSVC: {file} is not in this server");
+                report.skip(slots.len());
+                continue;
+            }
             let windows = Windows::open(&server.join(&file))?;
             match windows.vtable(class) {
                 Err(why) => {

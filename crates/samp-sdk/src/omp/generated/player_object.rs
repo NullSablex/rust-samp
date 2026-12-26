@@ -49,9 +49,11 @@ slots! {
     /// `void IBaseObject::setMaterialText(uint32_t, StringView, ObjectMaterialSize, StringView, int, bool, Colour, Colour, ObjectMaterialTextAlign)`
     SLOT_SET_MATERIAL_TEXT: usize = 21, 20;
     /// `void IPlayerObject::attachToObject(IPlayerObject &, Vector3, Vector3)`
-    SLOT_ATTACH_TO_OBJECT: usize = 22, 21;
+    SLOT_ATTACH_TO_OBJECT: usize = 22, 22;
     /// `void IPlayerObject::attachToPlayer(IPlayer &, Vector3, Vector3)`
-    SLOT_ATTACH_TO_PLAYER: usize = 23, 22;
+    SLOT_ATTACH_TO_PLAYER: usize = 23, 23;
+    /// `void IPlayerObject::attachToObject(IPlayerObject &, Vector3, Vector3, bool)`
+    SLOT_ATTACH_TO_OBJECT_SYNCED: usize = 24, 21;
 }
 
 virtual_fns! {
@@ -212,7 +214,7 @@ virtual_fns! {
         object: *mut IPlayerObject,
         offset: Vector3,
         rotation: Vector3,
-    ) = [0, SLOT_ATTACH_TO_OBJECT];
+    ) = [0, crate::omp::server_version::slot_since((1, 6, 7), SLOT_ATTACH_TO_OBJECT, crate::omp::vtable::per_abi(22, 21))];
 
     /// `void IPlayerObject::attachToPlayer(IPlayer &, Vector3, Vector3)`.
     ///
@@ -223,5 +225,19 @@ virtual_fns! {
         player: *mut IPlayer,
         offset: Vector3,
         rotation: Vector3,
-    ) = [0, SLOT_ATTACH_TO_PLAYER];
+    ) = [0, crate::omp::server_version::slot_since((1, 6, 7), SLOT_ATTACH_TO_PLAYER, crate::omp::vtable::per_abi(23, 22))];
+
+    /// `void IPlayerObject::attachToObject(IPlayerObject &, Vector3, Vector3, bool)`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `player_object` must be a live `IPlayerObject`.
+    pub fn player_object_attach_to_object_synced(
+        player_object: IPlayerObject,
+        object: *mut IPlayerObject,
+        offset: Vector3,
+        rotation: Vector3,
+        sync_rotation: bool,
+    ) = [0, SLOT_ATTACH_TO_OBJECT_SYNCED] since (1, 6, 7);
 }

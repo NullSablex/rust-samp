@@ -256,6 +256,8 @@ slots! {
     SLOT_IS_USING_OFFICIAL_CLIENT: usize = 147, 146;
     /// `bool IPlayer::isUsingOmp()`
     SLOT_IS_USING_OMP: usize = 148, 147;
+    /// `bool IPlayer::isLeavingSpectatorMode()`
+    SLOT_IS_LEAVING_SPECTATOR_MODE: usize = 149, 148;
 }
 
 virtual_fns! {
@@ -1188,6 +1190,17 @@ virtual_fns! {
     /// `player` must be a live `IPlayer`.
     #[must_use]
     pub fn player_is_using_omp(player: IPlayer) -> bool = [0, SLOT_IS_USING_OMP] or false;
+
+    /// `bool IPlayer::isLeavingSpectatorMode()`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `player` must be a live `IPlayer`.
+    #[must_use]
+    pub fn player_is_leaving_spectator_mode(
+        player: IPlayer,
+    ) -> bool = [0, SLOT_IS_LEAVING_SPECTATOR_MODE] since (1, 6, 7) or false;
 }
 
 /// `StringView IPlayer::getClientVersionName()`.

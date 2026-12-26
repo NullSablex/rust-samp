@@ -44,6 +44,10 @@ enum Command {
         /// Also check every slot in `crates/samp-sdk/src/omp/generated/`.
         #[arg(long)]
         generated: bool,
+        /// The servers' release (e.g. `1.5.8`), to check an older one: methods
+        /// it predates are skipped, moved ones checked at their old slot.
+        #[arg(long)]
+        release: Option<String>,
     },
     /// Print the vtable slots of one open.mp interface, for both ABIs.
     Vtable {
@@ -79,10 +83,12 @@ fn main() -> ExitCode {
             linux,
             win,
             generated,
+            release,
         } => abi::run(&abi::Options {
             linux,
             win,
             generated,
+            release,
         }),
         Command::Roundtrip { check } => roundtrip::run(check),
         Command::Vtable {

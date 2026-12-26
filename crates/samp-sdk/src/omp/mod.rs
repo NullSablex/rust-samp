@@ -24,6 +24,7 @@ pub mod extensions;
 pub mod generated;
 pub mod players;
 pub mod server;
+pub mod server_version;
 pub mod timers;
 pub mod types;
 pub mod vehicles;

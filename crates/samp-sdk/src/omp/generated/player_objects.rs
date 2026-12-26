@@ -61,6 +61,8 @@ slots! {
     SLOT_EDITING_OBJECT: usize = 13, 13;
     /// `void IPlayerObjectData::editAttachedObject(int)`
     SLOT_EDIT_ATTACHED_OBJECT: usize = 14, 14;
+    /// `ObjectEditingType IPlayerObjectData::getEditingType()`
+    SLOT_GET_EDITING_TYPE: usize = 15, 15;
 }
 
 virtual_fns! {
@@ -172,4 +174,15 @@ virtual_fns! {
         data: IPlayerObjectData,
         index: i32,
     ) = [0, SLOT_EDIT_ATTACHED_OBJECT];
+
+    /// `ObjectEditingType IPlayerObjectData::getEditingType()`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `data` must be a live `IPlayerObjectData`.
+    #[must_use]
+    pub fn player_objects_editing_type(
+        data: IPlayerObjectData,
+    ) -> i32 = [0, SLOT_GET_EDITING_TYPE] since (1, 6, 7) or 0;
 }

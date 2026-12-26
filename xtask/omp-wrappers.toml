@@ -12,6 +12,10 @@
 #           wrapped under, spacing removed as in `key_of`. An overload left out
 #           is skipped; one listed is checked like any other slot, and on Linux
 #           by its parameter list as well as its name
+#   since   optional: `method(ParamTypes)` -> the first server release that has
+#           it; on an older server the wrapper answers as a null object does
+#   older_slots  optional: `method(ParamTypes)` -> `{ before, itanium, msvc }`,
+#           the slots it had before release `before` moved it
 #   impl    the class implementing it in the official server binaries, and
 #   library the binary holding it (`Objects` for components/Objects.so|.dll,
 #           `omp-server` for the server itself); `cargo xtask
@@ -28,6 +32,7 @@ this = "player"
 impl = "Player"
 library = "omp-server"
 overloads = { "attachCameraToObject(IObject&)" = "attach_camera_to_object", "attachCameraToObject(IPlayerObject&)" = "attach_camera_to_player_object" }
+since = { "isLeavingSpectatorMode()" = "1.6.7" }
 
 [[interface]]
 class = "IPlayerPool"
@@ -317,6 +322,7 @@ module = "npc"
 impl = "NPC"
 library = "NPCs"
 overloads = { "startPlayback(StringView,bool,constVector3&,constGTAQuat&)" = "start_playback", "startPlayback(int,bool,constVector3&,constGTAQuat&)" = "start_playback_id" }
+since = { "setVehiclePosition(constVector3&,bool)" = "1.6.7", "setVehicleRotation(constGTAQuat&,bool)" = "1.6.7", "getVehiclePosition()" = "1.6.7", "getVehicleRotation()" = "1.6.7" }
 
 [[interface]]
 class = "INPCComponent"
@@ -345,6 +351,11 @@ prefix = "player_object"
 module = "player_object"
 impl = "PlayerObject"
 library = "Objects"
+overloads = { "attachToObject(IPlayerObject&,Vector3,Vector3)" = "attach_to_object", "attachToObject(IPlayerObject&,Vector3,Vector3,bool)" = "attach_to_object_synced" }
+since = { "attachToObject(IPlayerObject&,Vector3,Vector3,bool)" = "1.6.7" }
+# 1.6.7 added the `bool` overload; MSVC emits overloads in reverse, so the
+# methods after it moved one slot on Windows.
+older_slots = { "attachToObject(IPlayerObject&,Vector3,Vector3)" = { before = "1.6.7", itanium = 22, msvc = 21 }, "attachToPlayer(IPlayer&,Vector3,Vector3)" = { before = "1.6.7", itanium = 23, msvc = 22 } }
 
 [[interface]]
 class = "IObjectsComponent"
@@ -367,6 +378,7 @@ this = "data"
 impl = "PlayerObjectData"
 library = "Objects"
 overloads = { "beginEditing(IObject&)" = "begin_editing", "beginEditing(IPlayerObject&)" = "begin_editing_player_object" }
+since = { "getEditingType()" = "1.6.7" }
 
 [[interface]]
 class = "IPickup"

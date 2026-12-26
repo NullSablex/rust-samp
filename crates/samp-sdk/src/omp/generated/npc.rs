@@ -263,6 +263,14 @@ slots! {
     SLOT_SET_WEAPON_STATE: usize = 125, 124;
     /// `Vector3 INPC::getPositionMovingTo()`
     SLOT_GET_POSITION_MOVING_TO: usize = 126, 125;
+    /// `void INPC::setVehiclePosition(const Vector3 &, bool)`
+    SLOT_SET_VEHICLE_POSITION: usize = 127, 126;
+    /// `void INPC::setVehicleRotation(const GTAQuat &, bool)`
+    SLOT_SET_VEHICLE_ROTATION: usize = 128, 127;
+    /// `Vector3 INPC::getVehiclePosition()`
+    SLOT_GET_VEHICLE_POSITION: usize = 129, 128;
+    /// `GTAQuat INPC::getVehicleRotation()`
+    SLOT_GET_VEHICLE_ROTATION: usize = 130, 129;
 }
 
 virtual_fns! {
@@ -1247,4 +1255,50 @@ virtual_fns! {
     pub fn npc_position_moving_to(
         npc: INPC,
     ) -> Vector3 = [0, SLOT_GET_POSITION_MOVING_TO] or Vector3::ZERO;
+
+    /// `void INPC::setVehiclePosition(const Vector3 &, bool)`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `npc` must be a live `INPC`.
+    pub fn npc_set_vehicle_position(
+        npc: INPC,
+        position: &Vector3,
+        immediate_update: bool,
+    ) = [0, SLOT_SET_VEHICLE_POSITION] since (1, 6, 7);
+
+    /// `void INPC::setVehicleRotation(const GTAQuat &, bool)`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `npc` must be a live `INPC`.
+    pub fn npc_set_vehicle_rotation(
+        npc: INPC,
+        rotation: &GTAQuat,
+        immediate_update: bool,
+    ) = [0, SLOT_SET_VEHICLE_ROTATION] since (1, 6, 7);
+
+    /// `Vector3 INPC::getVehiclePosition()`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `npc` must be a live `INPC`.
+    #[must_use]
+    pub fn npc_vehicle_position(
+        npc: INPC,
+    ) -> Vector3 = [0, SLOT_GET_VEHICLE_POSITION] since (1, 6, 7) or Vector3::ZERO;
+
+    /// `GTAQuat INPC::getVehicleRotation()`.
+    ///
+    /// Needs open.mp 1.6.7 or newer; an older server answers as a null object does.
+    ///
+    /// # Safety
+    /// `npc` must be a live `INPC`.
+    #[must_use]
+    pub fn npc_vehicle_rotation(
+        npc: INPC,
+    ) -> GTAQuat = [0, SLOT_GET_VEHICLE_ROTATION] since (1, 6, 7) or GTAQuat::default();
 }

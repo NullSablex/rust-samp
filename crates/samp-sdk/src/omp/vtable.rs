@@ -348,6 +348,17 @@ macro_rules! slots {
 
 pub(crate) use slots;
 
+/// The value for the ABI being compiled: `itanium` on Linux, `msvc` on
+/// Windows — [`slots!`] for a single expression.
+#[must_use]
+pub const fn per_abi(itanium: usize, msvc: usize) -> usize {
+    if cfg!(target_env = "msvc") {
+        msvc
+    } else {
+        itanium
+    }
+}
+
 /// Declares opaque handles for server interfaces the SDK only ever holds by
 /// pointer.
 ///
@@ -400,7 +411,9 @@ macro_rules! virtual_fns {
     ($(
         $(#[$meta:meta])*
         $vis:vis fn $name:ident($this:ident: $handle:ty $(, $arg:ident: $arg_ty:ty)* $(,)?)
-            $(-> $ret:ty)? = [$offset:expr, $slot:expr] $(or $absent:expr)?;
+            $(-> $ret:ty)? = [$offset:expr, $slot:expr]
+            $(since ($major:literal, $minor:literal, $patch:literal))?
+            $(or $absent:expr)?;
     )*) => {$(
         $(#[$meta])*
         // A wrapper takes what the C++ method takes, argument for argument:
@@ -408,6 +421,11 @@ macro_rules! virtual_fns {
         // which is what the wrapper has to be checked against.
         #[allow(clippy::too_many_arguments)]
         $vis unsafe fn $name($this: *mut $handle $(, $arg: $arg_ty)*) $(-> $ret)? {
+            // A method the running server predates is past the end of its
+            // vtable: answer as for a null object instead of reading there.
+            $crate::omp::vtable::virtual_fns!(
+                @guard [$($major, $minor, $patch)?] [$($absent)?]
+            );
             $crate::omp::vtable::call_vtable!(
                 $this.cast::<u8>(),
                 $offset,
@@ -418,6 +436,12 @@ macro_rules! virtual_fns {
             )
         }
     )*};
+    (@guard [] [$($absent:expr)?]) => {};
+    (@guard [$major:literal, $minor:literal, $patch:literal] [$($absent:expr)?]) => {
+        if !$crate::omp::server_version::at_least($major, $minor, $patch) {
+            return $crate::omp::vtable::virtual_fns!(@absent $($absent)?);
+        }
+    };
     (@ret) => { () };
     (@ret $ret:ty) => { $ret };
     (@absent) => { () };

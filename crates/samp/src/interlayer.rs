@@ -346,7 +346,17 @@ pub fn omp_load(core: *mut ICore) {
     if core.is_null() {
         sdk_warn!("null ICore* in on_load — samp::plugin::omp_core() will return None");
     }
-    Runtime::get().set_omp_core(core);
+    let rt = Runtime::get();
+    rt.set_omp_core(core);
+    // Wrappers whose slot or existence depends on the release read it here.
+    // SAFETY: the stored pointer is the live `ICore*` the server just handed
+    // over; a null one was not stored, and the version stays unknown.
+    if let Some(version) = rt
+        .omp_core()
+        .and_then(|core| unsafe { samp_sdk::omp::core_version(core) })
+    {
+        samp_sdk::omp::server_version::set(version);
+    }
     crate::logger::flush_server_backlog();
     Runtime::plugin().on_load();
     crate::pawn_include::check_if_requested();

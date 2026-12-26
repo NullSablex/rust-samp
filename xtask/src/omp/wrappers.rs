@@ -124,6 +124,10 @@ impl<'tu> Generator<'tu> {
         if let Some(key) = entry.overloads.keys().find(|key| !keys.contains(*key)) {
             anyhow::bail!("{leaf}: overload `{key}` in the spec matches no method");
         }
+        let versioned = entry.since.keys().chain(entry.older_slots.keys());
+        if let Some(key) = versioned.into_iter().find(|key| !keys.contains(*key)) {
+            anyhow::bail!("{leaf}: `{key}` in `since`/`older_slots` matches no method");
+        }
         if let Some(name) = entry.skip.iter().find(|name| !counts.contains_key(*name)) {
             anyhow::bail!("{leaf}: `skip` names `{name}`, which is not a method");
         }
@@ -272,13 +276,31 @@ impl<'tu> Generator<'tu> {
             .collect::<Result<Vec<_>, Skip>>()?;
         let returns = self.returns(method.result, chain)?;
 
+        // Version-dependent wrappers: the spec was validated on load, so the
+        // releases parse.
+        let since = entry
+            .since
+            .get(&key)
+            .and_then(|text| crate::omp::spec::release(text).ok());
+        let slot = match entry.older_slots.get(&key) {
+            Some(older) => {
+                let (major, minor, patch) =
+                    crate::omp::spec::release(&older.before).unwrap_or_default();
+                format!(
+                    "crate::omp::server_version::slot_since(({major}, {minor}, {patch}), {constant}, crate::omp::vtable::per_abi({}, {}))",
+                    older.itanium, older.msvc
+                )
+            }
+            None => constant.clone(),
+        };
         let call = Call {
             name: &name,
             this,
             handle,
-            constant: &constant,
+            constant: &slot,
             params: &params,
             signature,
+            since,
         };
         let wrapper = match returns {
             Returns::Small(rust) => {
@@ -398,15 +420,31 @@ struct Call<'a> {
     /// Rust name and type of each argument after the handle.
     params: &'a [(String, String)],
     signature: &'a str,
+    /// The first server release with the method, when not every one has it.
+    since: Option<(u8, u8, u8)>,
 }
 
 impl Call<'_> {
     /// The doc comment every wrapper carries, at `indent`.
     fn doc(&self, indent: &str) -> String {
+        let since = self.since.map_or(String::new(), |(major, minor, patch)| {
+            format!(
+                "\n{indent}///\n{indent}/// Needs open.mp {major}.{minor}.{patch} or newer; an older server answers as a null object does."
+            )
+        });
         format!(
-            "{indent}/// `{}`.\n{indent}///\n{indent}/// # Safety\n{indent}/// `{}` must be a live `{}`.",
+            "{indent}/// `{}`.{since}\n{indent}///\n{indent}/// # Safety\n{indent}/// `{}` must be a live `{}`.",
             self.signature, self.this, self.handle
         )
+    }
+
+    /// `if !at_least(..) { return <neutral>; }` for a version-gated wrapper.
+    fn version_guard(&self, neutral: &str) -> String {
+        self.since.map_or(String::new(), |(major, minor, patch)| {
+            format!(
+                "    if !crate::omp::server_version::at_least({major}, {minor}, {patch}) {{\n        return {neutral};\n    }}\n"
+            )
+        })
     }
 
     /// `this: <handle type>` and the arguments, as a parameter list.
@@ -445,10 +483,11 @@ fn small_wrapper(call: &Call<'_>, rust: &str, empty: &str) -> Wrapper {
         format!("    {macro_call}")
     };
     Wrapper::Plain(format!(
-        "{}\n#[must_use]\npub unsafe fn {}({}) -> {body_ret} {{\n{body}\n}}",
+        "{}\n#[must_use]\npub unsafe fn {}({}) -> {body_ret} {{\n{}{body}\n}}",
         call.doc(""),
         call.name,
-        call.args(&format!("*mut {}", call.handle)).join(", ")
+        call.args(&format!("*mut {}", call.handle)).join(", "),
+        call.version_guard("None")
     ))
 }
 
@@ -460,6 +499,9 @@ fn macro_wrapper(call: &Call<'_>, returns: Option<(&str, &str)>) -> Wrapper {
         let _ = write!(tail, " -> {ret}");
     }
     let _ = write!(tail, " = [0, {}]", call.constant);
+    if let Some((major, minor, patch)) = call.since {
+        let _ = write!(tail, " since ({major}, {minor}, {patch})");
+    }
     if let Some((_, neutral)) = returns {
         let _ = write!(tail, " or {neutral}");
     }
