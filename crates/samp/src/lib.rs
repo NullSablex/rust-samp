@@ -57,6 +57,7 @@
 
 pub mod amx;
 pub mod events;
+pub mod handles;
 #[doc(hidden)]
 pub mod interlayer;
 pub mod logger;
@@ -70,6 +71,7 @@ pub mod plugin;
 pub(crate) mod runtime;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod worker;
 
 pub use samp_codegen::{event, initialize_plugin, native};
 
@@ -114,7 +116,7 @@ pub use log;
 /// manually instead of using the derive.
 pub use samp_codegen::SampPlugin;
 pub use samp_sdk::exec_public;
-pub use samp_sdk::{args, cell, consts, error, exports, raw};
+pub use samp_sdk::{args, call, cell, consts, error, exports, raw};
 
 #[cfg(feature = "debug")]
 pub use samp_sdk::debug;

@@ -39,4 +39,6 @@ pub mod macros;
 pub mod omp;
 pub mod raw;
 #[cfg(test)]
+pub(crate) mod test_vm;
+#[cfg(test)]
 mod tests;

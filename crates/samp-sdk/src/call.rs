@@ -170,3 +170,154 @@ impl_args_tuple!(
     (A, B, C, D, E, F, G, H, I, J, K),
     (A, B, C, D, E, F, G, H, I, J, K, L),
 );
+
+/// An owned argument, for calls whose shape is only known at run time.
+///
+/// The tuple form wants the argument list fixed at compile time and borrows
+/// its strings. Background work needs neither: a script passes a callback name
+/// plus a format such as `"dsf"` to a native, the arguments are captured, a
+/// pool thread does the slow part, and the main thread calls the public later.
+/// `Arg` owns its data and is `Send`, so the captured list can make that trip.
+///
+/// ```rust,no_run
+/// # use samp_sdk::amx::Amx;
+/// # use samp_sdk::call::Arg;
+/// # fn example(amx: &Amx) -> samp_sdk::error::AmxResult<()> {
+/// let args = vec![Arg::Int(7), Arg::Str("headshot".into()), Arg::Float(1.5)];
+/// amx.call_public("OnPlayerScored", args.as_slice())?;
+/// # Ok(()) }
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arg {
+    /// A cell: `d` or `i` in a format.
+    Int(i32),
+    /// A `Float:` cell: `f` in a format.
+    Float(f32),
+    /// Copied to the AMX heap and passed as `const arg[]`: `s` in a format.
+    Str(String),
+    /// Copied to the AMX heap and passed as `arg[]`.
+    Array(Vec<i32>),
+}
+
+impl Arg {
+    /// The format letter for this argument: `d`, `f`, `s`, or `a` for an array.
+    #[must_use]
+    pub fn specifier(&self) -> char {
+        match self {
+            Self::Int(_) => 'd',
+            Self::Float(_) => 'f',
+            Self::Str(_) => 's',
+            Self::Array(_) => 'a',
+        }
+    }
+}
+
+impl<'amx> PublicArg<'amx> for &Arg {
+    fn push_to(self, amx: &'amx Amx, allocator: &Allocator<'amx>) -> AmxResult<()> {
+        match self {
+            Arg::Int(value) => amx.push(*value),
+            Arg::Float(value) => amx.push(*value),
+            Arg::Str(value) => value.as_str().push_to(amx, allocator),
+            Arg::Array(value) => value.as_slice().push_to(amx, allocator),
+        }
+    }
+}
+
+/// A run-time list: pushed last one first, like the tuples.
+impl<'amx> PublicArgs<'amx> for &[Arg] {
+    fn push_all(self, amx: &'amx Amx, allocator: &Allocator<'amx>) -> AmxResult<()> {
+        for arg in self.iter().rev() {
+            arg.push_to(amx, allocator)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'amx> PublicArgs<'amx> for &Vec<Arg> {
+    fn push_all(self, amx: &'amx Amx, allocator: &Allocator<'amx>) -> AmxResult<()> {
+        self.as_slice().push_all(amx, allocator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Arg;
+    use crate::args::Args;
+    use crate::error::AmxError;
+    use crate::test_vm::TestVm;
+
+    #[test]
+    fn a_runtime_list_arrives_in_declaration_order_and_the_heap_is_freed() {
+        let vm = TestVm::new();
+        let (heap, stack) = (vm.heap(), vm.stack());
+        let amx = vm.amx();
+
+        let args = vec![
+            Arg::Int(7),
+            Arg::Str("hi".into()),
+            Arg::Float(1.5),
+            Arg::Array(vec![4, 5]),
+        ];
+        amx.call_public("OnAnything", &args).unwrap();
+
+        let calls = TestVm::calls();
+        let (_, pushed) = &calls[0];
+        assert_eq!(pushed.len(), 4);
+        assert_eq!(pushed[0], 7);
+        assert_eq!(vm.peek_str(pushed[1]), "hi");
+        assert_eq!(f32::from_bits(pushed[2].cast_unsigned()), 1.5);
+        assert_eq!(vm.heap(), heap, "the strings and arrays were released");
+        assert_eq!(vm.stack(), stack);
+    }
+
+    #[test]
+    fn a_missing_public_pushes_nothing() {
+        let vm = TestVm::new();
+        let stack = vm.stack();
+        let amx = vm.amx();
+        let args = [Arg::Int(1)];
+        assert!(matches!(
+            amx.call_public("Missing", args.as_slice()),
+            Err(AmxError::NotFound)
+        ));
+        assert_eq!(vm.stack(), stack);
+        assert!(TestVm::calls().is_empty());
+    }
+
+    /// A native `Foo(const fmt[], {Float, _}:...)`: every variadic argument
+    /// arrives as the address of the value.
+    #[test]
+    fn varargs_are_read_through_their_references() {
+        let mut vm = TestVm::new();
+        let int = vm.poke(0, -3);
+        let float = vm.poke(4, 2.5f32.to_bits().cast_signed());
+        let text = vm.poke_str(8, "abc");
+        let params = [3 * 4, int, float, text];
+        let amx = vm.amx();
+        let mut args = unsafe { Args::from_raw(&amx, params.as_ptr()) };
+
+        let captured = args.next_format("dfs").unwrap();
+        assert_eq!(
+            captured,
+            vec![Arg::Int(-3), Arg::Float(2.5), Arg::Str("abc".into())]
+        );
+        assert_eq!(
+            captured.iter().map(Arg::specifier).collect::<String>(),
+            "dfs"
+        );
+    }
+
+    #[test]
+    fn an_unknown_letter_or_a_missing_argument_is_an_error() {
+        let mut vm = TestVm::new();
+        let int = vm.poke(0, 1);
+        let params = [4, int];
+        let amx = vm.amx();
+
+        let mut args = unsafe { Args::from_raw(&amx, params.as_ptr()) };
+        assert!(matches!(args.next_format("x"), Err(AmxError::Params)));
+
+        let mut args = unsafe { Args::from_raw(&amx, params.as_ptr()) };
+        assert!(matches!(args.next_format("dd"), Err(AmxError::Params)));
+    }
+}

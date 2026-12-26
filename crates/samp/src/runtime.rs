@@ -98,7 +98,10 @@ struct RuntimeInner {
     /// Tick handler (heap allocated). Released in the timer's `free` callback.
     #[cfg(not(feature = "samp-only"))]
     omp_tick_handler: Option<NonNull<TimerTimeOutHandler>>,
-    amx_list: Vec<(AmxIdent, Amx)>,
+    /// Boxed so a `&Amx` handed out by [`crate::amx::get`] survives the list
+    /// growing: a public called through it may load another script, and a
+    /// reallocation would leave the reference dangling.
+    amx_list: Vec<(AmxIdent, Box<Amx>)>,
     /// `#[event]` handlers registered at init via `register_events`. Empty when
     /// the plugin uses no events — the `amx_Exec` detour is then never installed.
     events: Vec<EventInfo>,
@@ -326,7 +329,7 @@ impl Runtime {
         let ident = AmxIdent::from(amx);
         let amx = Amx::new(amx, self.amx_exports());
 
-        inner.amx_list.push((ident, amx));
+        inner.amx_list.push((ident, Box::new(amx)));
         &inner
             .amx_list
             .last()
@@ -339,7 +342,7 @@ impl Runtime {
         let ident = AmxIdent::from(amx);
         list.iter()
             .position(|(k, _)| *k == ident)
-            .map(|pos| list.swap_remove(pos).1)
+            .map(|pos| *list.swap_remove(pos).1)
     }
 
     pub fn supports(&self) -> Supports {
@@ -353,7 +356,7 @@ impl Runtime {
     }
 
     #[inline]
-    pub fn amx_list(&self) -> &[(AmxIdent, Amx)] {
+    pub fn amx_list(&self) -> &[(AmxIdent, Box<Amx>)] {
         &self.inner().amx_list
     }
 

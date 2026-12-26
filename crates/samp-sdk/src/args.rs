@@ -8,7 +8,9 @@
 //! Rust type via [`AmxCell`].
 
 use crate::amx::Amx;
-use crate::cell::AmxCell;
+use crate::call::Arg;
+use crate::cell::{AmxCell, AmxString, Ref};
+use crate::error::{AmxError, AmxResult};
 
 /// Typed list of arguments for a native function.
 ///
@@ -85,6 +87,54 @@ impl<'a> Args<'a> {
         }
 
         unsafe { T::from_raw(self.amx, self.params.add(offset + 1).read()).ok() }
+    }
+
+    /// Reads the variadic tail of a native the way `format` describes it, from
+    /// the cursor on: one argument per letter, `d`/`i` an integer, `f` a float,
+    /// `s` a string.
+    ///
+    /// This is the `CallLocalFunction` convention: a native declared as
+    /// `native Foo(const callback[], const format[], {Float, _}:...)` gets each
+    /// variadic argument **by reference**, and only the format says what is
+    /// behind it. The values are copied out into owned [`Arg`]s, ready to cross
+    /// to another thread and be passed to [`Amx::call_public`] later.
+    ///
+    /// ```rust,no_run
+    /// # use samp_sdk::{amx::Amx, args::Args, cell::AmxString, error::AmxResult};
+    /// # fn native(amx: &Amx, mut args: Args) -> AmxResult<()> {
+    /// let callback = args.next_arg::<AmxString>().ok_or(samp_sdk::error::AmxError::Params)?;
+    /// let format = args.next_arg::<AmxString>().ok_or(samp_sdk::error::AmxError::Params)?;
+    /// let captured = args.next_format(&format)?;
+    /// // ... later, on the main thread:
+    /// amx.call_public(&callback, captured.as_slice())?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`AmxError::Params`] for a letter other than those four, or when the
+    /// script passed fewer arguments than the format names. Nothing is
+    /// skipped: guessing past a bad letter would misread every argument after
+    /// it.
+    ///
+    /// [`Arg`]: crate::call::Arg
+    /// [`Amx::call_public`]: crate::amx::Amx::call_public
+    /// [`AmxError::Params`]: crate::error::AmxError::Params
+    pub fn next_format(&mut self, format: &str) -> AmxResult<Vec<Arg>> {
+        format
+            .chars()
+            .map(|letter| {
+                let arg = match letter {
+                    'd' | 'i' => self.next_arg::<Ref<i32>>().map(|v| Arg::Int(*v)),
+                    'f' => self.next_arg::<Ref<f32>>().map(|v| Arg::Float(*v)),
+                    's' => self
+                        .next_arg::<AmxString>()
+                        .map(|v| Arg::Str(v.to_string())),
+                    _ => None,
+                };
+                arg.ok_or(AmxError::Params)
+            })
+            .collect()
     }
 
     /// Resets the [`next_arg`] cursor back to the start of the list.

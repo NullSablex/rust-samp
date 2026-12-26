@@ -185,6 +185,9 @@ pub fn load(server_exports: *const usize) {
 pub fn unload() {
     let plugin = Runtime::plugin();
     plugin.on_unload();
+    // After `on_unload`, so a plugin can shut its pools down with its own
+    // grace first; then nothing of the plugin may keep running past unload.
+    crate::worker::shutdown_all(crate::worker::UNLOAD_GRACE);
     crate::logger::flush_server_backlog();
 }
 

@@ -243,6 +243,20 @@ impl Amx {
         args: A,
     ) -> AmxResult<i32> {
         let index = self.find_public(name)?;
+        self.call_public_at(index, args)
+    }
+
+    /// [`call_public`](Self::call_public) for a public already looked up
+    /// with [`find_public`](Self::find_public) — a caller that had to check
+    /// the public exists then pays for one lookup, not two.
+    ///
+    /// # Errors
+    /// As `call_public`, minus the lookup.
+    pub fn call_public_at<'a, A: crate::call::PublicArgs<'a>>(
+        &'a self,
+        index: AmxExecIdx,
+        args: A,
+    ) -> AmxResult<i32> {
         // The allocator lives until the call returns: it owns whatever the
         // arguments needed on the AMX heap, and releases it on drop.
         let allocator = self.allocator();
@@ -544,6 +558,44 @@ impl Amx {
             out.push(unsafe { table.add(i).read_unaligned() });
         }
         Some(out)
+    }
+
+    /// The `cells` cells of a **global** variable at `address`, as a
+    /// [`Buffer`].
+    ///
+    /// For a plugin that keeps the address of a script variable and writes to
+    /// it later — after a query, say — instead of only during the native that
+    /// received it. Only the static data segment (below [`hlw`]) qualifies:
+    /// a local variable lives on the stack, and by the time the plugin writes,
+    /// that frame is gone and the address belongs to something else.
+    ///
+    /// Check again on every use, not once: the call is cheap, and a script
+    /// can be unloaded and another loaded at the same address in between.
+    ///
+    /// # Errors
+    ///
+    /// `AmxError::MemoryAccess` if the range is not entirely inside the static
+    /// data segment, or `address` is not cell-aligned; `AmxError::Params` for
+    /// `cells == 0`.
+    ///
+    /// [`hlw`]: Amx::hlw
+    pub fn global(&self, address: i32, cells: usize) -> AmxResult<Buffer<'_>> {
+        if cells == 0 {
+            return Err(AmxError::Params);
+        }
+        let end = i32::try_from(cells)
+            .ok()
+            .and_then(|cells| cells.checked_mul(4))
+            .and_then(|bytes| address.checked_add(bytes))
+            .ok_or(AmxError::MemoryAccess)?;
+        let static_end = self.hlw().ok_or(AmxError::MemoryAccess)?;
+        if address < 0 || end > static_end {
+            return Err(AmxError::MemoryAccess);
+        }
+        let first = self.get_ref::<i32>(address)?;
+        // SAFETY: `[address, end)` is inside the data segment, which lives as
+        // long as the VM, and `get_ref` resolved and aligned its start.
+        Ok(unsafe { Buffer::from_parts(first, cells) })
     }
 
     /// Resolves an AMX cell (relative address) to a typed [`Ref<T>`].
@@ -1126,6 +1178,31 @@ mod vm_tests {
             };
             assert_eq!((stk, count), (192, 0));
         });
+    }
+
+    #[test]
+    fn a_global_resolves_only_inside_the_static_data_segment() {
+        let vm = crate::test_vm::TestVm::new();
+        let amx = vm.amx();
+        // The test VM's static data is `[0, 1024)` bytes.
+        let mut name = amx.global(16, 8).unwrap();
+        name.write_str("abc").unwrap();
+        assert_eq!(vm.peek_str(16), "abc");
+        assert!(amx.global(1024 - 4, 1).is_ok());
+
+        // Past the segment (heap, stack), misaligned, negative, empty, huge.
+        assert!(matches!(
+            amx.global(1024 - 4, 2),
+            Err(AmxError::MemoryAccess)
+        ));
+        assert!(matches!(amx.global(2048, 1), Err(AmxError::MemoryAccess)));
+        assert!(matches!(amx.global(2, 1), Err(AmxError::MemoryAccess)));
+        assert!(matches!(amx.global(-4, 1), Err(AmxError::MemoryAccess)));
+        assert!(matches!(amx.global(0, 0), Err(AmxError::Params)));
+        assert!(matches!(
+            amx.global(0, usize::MAX),
+            Err(AmxError::MemoryAccess)
+        ));
     }
 
     #[test]
