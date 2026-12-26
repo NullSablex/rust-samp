@@ -141,6 +141,16 @@ impl<'amx> Buffer<'amx> {
     pub fn write_str_checked(&mut self, s: &str) -> AmxResult<bool> {
         string::put_in_buffer_checked(self, s)
     }
+
+    /// Writes as much of `s` as fits, cut on a whole character, and returns
+    /// whether it had to cut. The usual choice for a value read from outside
+    /// — a database field, an HTTP header — into a buffer the script sized.
+    ///
+    /// # Errors
+    /// `AmxError::General` if the buffer cannot hold even the terminator.
+    pub fn write_str_truncated(&mut self, s: &str) -> AmxResult<bool> {
+        string::put_in_buffer_truncated(self, s)
+    }
 }
 
 // `Buffer` cannot be parsed directly from a cell — use `UnsizedBuffer`
@@ -276,6 +286,16 @@ impl<'amx> UnsizedBuffer<'amx> {
     pub fn write_str_checked(self, max_len: usize, s: &str) -> AmxResult<bool> {
         let mut buf = self.into_sized_buffer(max_len);
         string::put_in_buffer_checked(&mut buf, s)
+    }
+
+    /// Combines [`into_sized_buffer`](Self::into_sized_buffer) and
+    /// [`Buffer::write_str_truncated`].
+    ///
+    /// # Errors
+    /// `AmxError::General` if `max_len` is 0.
+    pub fn write_str_truncated(self, max_len: usize, s: &str) -> AmxResult<bool> {
+        let mut buf = self.into_sized_buffer(max_len);
+        string::put_in_buffer_truncated(&mut buf, s)
     }
 }
 

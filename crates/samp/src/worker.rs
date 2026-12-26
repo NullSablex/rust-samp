@@ -280,6 +280,18 @@ impl Pool {
         lock(&self.inner.state).closed
     }
 
+    /// Stops accepting jobs without waiting for anything: the queued ones
+    /// still run and deliver their replies, then the threads end on their own.
+    ///
+    /// The way to retire a pool while the plugin keeps running — a closed
+    /// connection, say — without blocking the main thread the way
+    /// [`Pool::shutdown`] does. Threads still busy at unload are joined by the
+    /// SDK as usual.
+    pub fn close(&self) {
+        lock(&self.inner.state).closed = true;
+        self.inner.work.notify_all();
+    }
+
     /// Stops accepting jobs, lets the queued ones run for up to `grace`, then
     /// drops what is left and joins the threads.
     ///
@@ -495,6 +507,271 @@ impl Inner {
     }
 }
 
+/// Serial lanes over one [`Pool`]: jobs with the same key run one at a time,
+/// in the order they were submitted; jobs with different keys run in
+/// parallel on the pool's threads.
+///
+/// The shape of a database plugin: queries on one connection must run in
+/// order, queries on different connections need not wait for each other. A
+/// single-threaded pool per connection gets the order but costs a thread
+/// (and its stack, in a 32-bit address space) for every connection; this
+/// costs none beyond the pool's.
+///
+/// ```rust,no_run
+/// use samp::worker::{Lanes, Pool};
+/// # fn example() -> std::io::Result<()> {
+/// let lanes = Lanes::new(Pool::builder("db").threads(4).build()?);
+/// let connection = 1;
+/// lanes.submit(connection, || "first", |r| log::info!("{r}")).ok();
+/// lanes.submit(connection, || "second", |r| log::info!("{r}")).ok();
+/// // ... the connection is closed: the queued jobs still run.
+/// lanes.close(&connection);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A busy lane yields its thread after every job, so one flooded key does
+/// not starve the others. Replies of one lane reach the main thread in
+/// submission order. The pool is shut down at unload like any other.
+pub struct Lanes<K> {
+    pool: Pool,
+    shared: Arc<LaneShared<K>>,
+}
+
+impl<K> Clone for Lanes<K> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl<K: std::fmt::Debug> std::fmt::Debug for Lanes<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lanes")
+            .field("pool", &self.pool)
+            .field("lanes", &lock(&self.shared.lanes).len())
+            .finish_non_exhaustive()
+    }
+}
+
+struct LaneShared<K> {
+    lanes: Mutex<std::collections::HashMap<K, Lane>>,
+    lane_limit: usize,
+}
+
+#[derive(Default)]
+struct Lane {
+    queue: VecDeque<Job>,
+    running: bool,
+    closed: bool,
+    /// Accepted and not finished, reply included.
+    pending: usize,
+}
+
+impl Lane {
+    fn is_retired(&self) -> bool {
+        self.closed && self.pending == 0 && !self.running
+    }
+}
+
+impl<K> Lanes<K>
+where
+    K: std::hash::Hash + Eq + Clone + Send + 'static,
+{
+    /// Lanes over `pool`. Each lane queues up to [`DEFAULT_QUEUE_LIMIT`]
+    /// jobs; see [`with_lane_limit`](Self::with_lane_limit).
+    #[must_use]
+    pub fn new(pool: Pool) -> Self {
+        Self::with_lane_limit(pool, DEFAULT_QUEUE_LIMIT)
+    }
+
+    /// Lanes over `pool`, each queueing up to `limit` jobs (`0` is taken as
+    /// `1`) before [`submit`](Self::submit) refuses with
+    /// [`SubmitError::Full`].
+    #[must_use]
+    pub fn with_lane_limit(pool: Pool, limit: usize) -> Self {
+        Self {
+            pool,
+            shared: Arc::new(LaneShared {
+                lanes: Mutex::new(std::collections::HashMap::new()),
+                lane_limit: limit.max(1),
+            }),
+        }
+    }
+
+    /// Runs `work` on a pool thread once every earlier job of lane `key` is
+    /// done, then `reply` with its result on the main thread.
+    ///
+    /// If `work` panics, the panic is logged, `reply` does not run, and the
+    /// lane goes on with its next job.
+    ///
+    /// # Errors
+    ///
+    /// The lane holds its limit of jobs, the lane was [`close`](Self::close)d,
+    /// or the pool is full or shut down; neither closure runs.
+    pub fn submit<R, W, F>(&self, key: K, work: W, reply: F) -> Result<(), SubmitError>
+    where
+        R: Send + 'static,
+        W: FnOnce() -> R + Send + 'static,
+        F: FnOnce(R) + Send + 'static,
+    {
+        let shared = Arc::clone(&self.shared);
+        let name = self.pool.inner.name.clone();
+        let lane_key = key.clone();
+        let job: Job = Box::new(move || {
+            match crate::panic_guard::catch(work) {
+                Ok(value) => crate::mainthread::post(move || {
+                    // Retired even if the reply panics.
+                    let _retire = LaneRetire {
+                        shared: &shared,
+                        key: &lane_key,
+                    };
+                    reply(value);
+                }),
+                Err(message) => {
+                    sdk_warn!("worker lanes `{name}`: a job panicked: {message}");
+                    shared.retire(&lane_key);
+                }
+            }
+        });
+
+        let start = {
+            let mut lanes = lock(&self.shared.lanes);
+            let lane = lanes.entry(key.clone()).or_default();
+            if lane.closed {
+                return Err(SubmitError::Closed);
+            }
+            if lane.queue.len() >= self.shared.lane_limit {
+                return Err(SubmitError::Full);
+            }
+            lane.pending += 1;
+            lane.queue.push_back(job);
+            !std::mem::replace(&mut lane.running, true)
+        };
+        if start && let Err(error) = self.schedule(key.clone()) {
+            // The lane was idle, so its queue holds only this job: take it
+            // back and refuse, as if it never came.
+            let mut lanes = lock(&self.shared.lanes);
+            if let Some(lane) = lanes.get_mut(&key) {
+                let job = lane.queue.pop_back();
+                lane.pending -= 1;
+                lane.running = false;
+                if lane.pending == 0 {
+                    lanes.remove(&key);
+                }
+                drop(lanes);
+                drop(job);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Stops lane `key` from accepting jobs without waiting: the queued ones
+    /// still run and deliver, then the lane is forgotten.
+    pub fn close(&self, key: &K) {
+        let mut lanes = lock(&self.shared.lanes);
+        if let Some(lane) = lanes.get_mut(key) {
+            lane.closed = true;
+            if lane.is_retired() {
+                lanes.remove(key);
+            }
+        }
+    }
+
+    /// Jobs of lane `key` accepted and not finished, reply included.
+    #[must_use]
+    pub fn pending(&self, key: &K) -> usize {
+        lock(&self.shared.lanes)
+            .get(key)
+            .map_or(0, |lane| lane.pending)
+    }
+
+    /// Jobs of every lane accepted and not finished, reply included.
+    #[must_use]
+    pub fn pending_total(&self) -> usize {
+        lock(&self.shared.lanes)
+            .values()
+            .map(|lane| lane.pending)
+            .sum()
+    }
+
+    /// Lanes with work in flight, or open.
+    #[must_use]
+    pub fn lanes(&self) -> usize {
+        lock(&self.shared.lanes).len()
+    }
+
+    /// The pool the lanes run on.
+    #[must_use]
+    pub fn pool(&self) -> &Pool {
+        &self.pool
+    }
+
+    fn schedule(&self, key: K) -> Result<(), SubmitError> {
+        let lanes = self.clone();
+        self.pool.execute(move || lanes.run(key))
+    }
+
+    /// Runs the lane's next job, then hands the lane back to the pool so the
+    /// thread can serve another lane. If the pool will not take it back, the
+    /// lane keeps the thread.
+    fn run(&self, key: K) {
+        loop {
+            let job = {
+                let mut lanes = lock(&self.shared.lanes);
+                let Some(lane) = lanes.get_mut(&key) else {
+                    return;
+                };
+                match lane.queue.pop_front() {
+                    Some(job) => job,
+                    None => {
+                        lane.running = false;
+                        if lane.is_retired() {
+                            lanes.remove(&key);
+                        }
+                        return;
+                    }
+                }
+            };
+            job();
+            let more = lock(&self.shared.lanes)
+                .get(&key)
+                .is_some_and(|lane| !lane.queue.is_empty());
+            // With nothing queued, the next turn settles `running` under the
+            // lock, in case a job arrived since the check.
+            if more && self.schedule(key.clone()).is_ok() {
+                return;
+            }
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq> LaneShared<K> {
+    fn retire(&self, key: &K) {
+        let mut lanes = lock(&self.lanes);
+        if let Some(lane) = lanes.get_mut(key) {
+            lane.pending -= 1;
+            if lane.is_retired() {
+                lanes.remove(key);
+            }
+        }
+    }
+}
+
+struct LaneRetire<'a, K: std::hash::Hash + Eq> {
+    shared: &'a LaneShared<K>,
+    key: &'a K,
+}
+
+impl<K: std::hash::Hash + Eq> Drop for LaneRetire<'_, K> {
+    fn drop(&mut self) {
+        self.shared.retire(self.key);
+    }
+}
+
 struct Retire<'a>(&'a AtomicUsize);
 
 impl Drop for Retire<'_> {
@@ -518,6 +795,213 @@ mod tests {
             assert!(Instant::now() < deadline, "the pool never went idle");
             std::thread::yield_now();
         }
+    }
+
+    fn drain_lanes(lanes: &Lanes<i32>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lanes.pending_total() > 0 {
+            crate::mainthread::run_pending();
+            assert!(Instant::now() < deadline, "the lanes never went idle");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_lane_runs_in_order_while_lanes_run_side_by_side() {
+        let _g = exclusive();
+        let lanes = Lanes::new(Pool::builder("lanes").threads(4).build().unwrap());
+        let delivered = Arc::new(StdMutex::new(Vec::new()));
+        let running = Arc::new(AtomicUsize::new(0));
+        let overlap = Arc::new(AtomicUsize::new(0));
+        for i in 0..200 {
+            let key = i % 4;
+            let delivered = Arc::clone(&delivered);
+            let running = Arc::clone(&running);
+            let overlap = Arc::clone(&overlap);
+            lanes
+                .submit(
+                    key,
+                    move || {
+                        let now = running.fetch_add(1, Ordering::AcqRel) + 1;
+                        overlap.fetch_max(now, Ordering::AcqRel);
+                        std::thread::sleep(Duration::from_micros(200));
+                        running.fetch_sub(1, Ordering::AcqRel);
+                        i
+                    },
+                    move |v| lock(&delivered).push((key, v)),
+                )
+                .unwrap();
+        }
+        drain_lanes(&lanes);
+        let delivered = lock(&delivered).clone();
+        assert_eq!(delivered.len(), 200);
+        for key in 0..4 {
+            let seen: Vec<i32> = delivered
+                .iter()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, v)| *v)
+                .collect();
+            let expected: Vec<i32> = (0..200).filter(|i| i % 4 == key).collect();
+            assert_eq!(seen, expected, "lane {key} out of order");
+        }
+        assert!(
+            overlap.load(Ordering::Acquire) > 1,
+            "lanes never ran in parallel"
+        );
+        assert_eq!(lanes.lanes(), 4);
+        lanes.pool().shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_lane_never_runs_two_jobs_at_once() {
+        let _g = exclusive();
+        let lanes = Lanes::new(Pool::builder("serial").threads(4).build().unwrap());
+        let inside = Arc::new(AtomicUsize::new(0));
+        let max = Arc::new(AtomicUsize::new(0));
+        for _ in 0..100 {
+            let inside = Arc::clone(&inside);
+            let max = Arc::clone(&max);
+            lanes
+                .submit(
+                    7,
+                    move || {
+                        let now = inside.fetch_add(1, Ordering::AcqRel) + 1;
+                        max.fetch_max(now, Ordering::AcqRel);
+                        std::thread::yield_now();
+                        inside.fetch_sub(1, Ordering::AcqRel);
+                    },
+                    |()| {},
+                )
+                .unwrap();
+        }
+        drain_lanes(&lanes);
+        assert_eq!(max.load(Ordering::Acquire), 1);
+        lanes.pool().shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_closed_lane_finishes_its_queue_then_is_forgotten() {
+        let _g = exclusive();
+        let lanes = Lanes::new(Pool::builder("lane-close").threads(1).build().unwrap());
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        lanes
+            .submit(
+                1,
+                move || {
+                    let _ = gate_rx.recv();
+                },
+                |()| {},
+            )
+            .unwrap();
+        let done = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&done);
+        lanes
+            .submit(
+                1,
+                || (),
+                move |()| {
+                    counter.fetch_add(1, Ordering::AcqRel);
+                },
+            )
+            .unwrap();
+        lanes.close(&1);
+        assert_eq!(lanes.submit(1, || (), |()| {}), Err(SubmitError::Closed));
+        // Another lane is unaffected.
+        lanes.submit(2, || (), |()| {}).unwrap();
+
+        gate_tx.send(()).unwrap();
+        drain_lanes(&lanes);
+        assert_eq!(done.load(Ordering::Acquire), 1);
+        assert_eq!(lanes.pending(&1), 0);
+        // Lane 1 is gone; lane 2 is idle but open.
+        assert_eq!(lanes.lanes(), 1);
+        lanes.close(&2);
+        assert_eq!(lanes.lanes(), 0);
+        lanes.pool().shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_full_lane_refuses_and_a_panic_does_not_stall_the_lane() {
+        let _g = exclusive();
+        let lanes =
+            Lanes::with_lane_limit(Pool::builder("lane-full").threads(1).build().unwrap(), 2);
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        lanes
+            .submit(
+                1,
+                move || {
+                    let _ = gate_rx.recv();
+                },
+                |()| {},
+            )
+            .unwrap();
+        // Wait until the first job left the queue for the thread.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lock(&lanes.shared.lanes)[&1].queue.is_empty() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        lanes.submit(1, || panic!("boom"), |()| {}).unwrap();
+        let after = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&after);
+        lanes
+            .submit(
+                1,
+                || 5,
+                move |v| {
+                    counter.fetch_add(v, Ordering::AcqRel);
+                },
+            )
+            .unwrap();
+        assert_eq!(lanes.submit(1, || 0, |_| {}), Err(SubmitError::Full));
+
+        gate_tx.send(()).unwrap();
+        drain_lanes(&lanes);
+        assert_eq!(after.load(Ordering::Acquire), 5);
+        lanes.pool().shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_refused_schedule_takes_the_job_back() {
+        let _g = exclusive();
+        let pool = Pool::builder("lane-shut").threads(1).build().unwrap();
+        pool.shutdown(Duration::ZERO);
+        let lanes = Lanes::new(pool);
+        assert_eq!(lanes.submit(1, || (), |()| {}), Err(SubmitError::Closed));
+        assert_eq!(lanes.pending_total(), 0);
+        assert_eq!(lanes.lanes(), 0);
+    }
+
+    #[test]
+    fn a_closed_pool_refuses_new_work_but_finishes_what_it_has() {
+        let _g = exclusive();
+        let pool = Pool::builder("close")
+            .threads(1)
+            .ordered(true)
+            .build()
+            .unwrap();
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let delivered = Arc::new(StdMutex::new(Vec::new()));
+        pool.execute(move || {
+            let _ = gate_rx.recv();
+        })
+        .unwrap();
+        for i in 0..3 {
+            let delivered = Arc::clone(&delivered);
+            pool.submit(move || i, move |v| lock(&delivered).push(v))
+                .unwrap();
+        }
+
+        pool.close();
+        assert!(pool.is_closed());
+        assert_eq!(pool.execute(|| {}), Err(SubmitError::Closed));
+
+        gate_tx.send(()).unwrap();
+        drain_until(&pool, 0);
+        assert_eq!(*lock(&delivered), [0, 1, 2]);
+
+        // The thread ended by itself; shutting down afterwards is clean.
+        assert!(pool.shutdown(Duration::from_secs(1)).is_clean());
     }
 
     #[test]

@@ -190,6 +190,8 @@ pub fn create_native(args: TokenStream, input: TokenStream) -> TokenStream {
 
             // SAFETY: `args` is the parameter block the VM passed to this native.
             let mut args = unsafe { samp::args::Args::from_raw(amx, args) };
+            // Logs the call if it outlives `samp::stall::warn_slow_natives`.
+            let _stall = samp::stall::NativeTimer::start(#amx_name);
             #plugin_binding
 
             #args_parsing

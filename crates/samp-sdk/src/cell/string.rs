@@ -325,10 +325,82 @@ pub(crate) fn put_in_buffer_checked(buffer: &mut Buffer, string: &str) -> AmxRes
     Ok(had_unmappable)
 }
 
+/// Writes as much of `string` as fits, ending on a whole character, and
+/// reports whether anything was cut.
+///
+/// What a C plugin does with `strncpy` and what Pawn's own `format` does: a
+/// value longer than the script's buffer arrives shortened instead of not at
+/// all.
+///
+/// # Errors
+/// `AmxError::General` if the buffer has no room even for the terminator.
+pub(crate) fn put_in_buffer_truncated(buffer: &mut Buffer, string: &str) -> AmxResult<bool> {
+    let room = buffer
+        .len()
+        .checked_sub(1)
+        .ok_or(crate::error::AmxError::General)?;
+
+    // Every character encodes to at least one byte, so no more than `room`
+    // characters can fit: start from there and give back whole characters
+    // until the encoded form does.
+    let mut end = string
+        .char_indices()
+        .nth(room)
+        .map_or(string.len(), |(index, _)| index);
+    loop {
+        let prefix = &string[..end];
+        #[cfg(feature = "encoding")]
+        let encoded = encoding::encode_checked(prefix).0;
+        #[cfg(not(feature = "encoding"))]
+        let encoded = std::borrow::Cow::from(prefix.as_bytes());
+        if encoded.len() <= room {
+            let bytes = encoded.as_ref();
+            buffer.as_mut_slice()[..bytes.len()]
+                .iter_mut()
+                .zip(bytes)
+                .for_each(|(cell, &byte)| *cell = i32::from(byte));
+            buffer[bytes.len()] = 0;
+            return Ok(end < string.len());
+        }
+        end = prefix.char_indices().last().map_or(0, |(index, _)| index);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cell::Ref;
+
+    #[test]
+    fn a_truncated_write_keeps_what_fits_and_says_so() {
+        let mut data = vec![-1; 4];
+        let mut buffer = make_buffer(&mut data);
+        assert!(put_in_buffer_truncated(&mut buffer, "abcdef").unwrap());
+        assert_eq!(data, [0x61, 0x62, 0x63, 0]);
+
+        let mut data = vec![-1; 8];
+        let mut buffer = make_buffer(&mut data);
+        assert!(!put_in_buffer_truncated(&mut buffer, "abc").unwrap());
+        assert_eq!(&data[..4], [0x61, 0x62, 0x63, 0]);
+    }
+
+    #[test]
+    fn a_truncated_write_never_splits_a_character() {
+        // "é" is two bytes in UTF-8 and one in Windows-1252: either way the
+        // cut lands between characters.
+        let mut data = vec![-1; 3];
+        let mut buffer = make_buffer(&mut data);
+        assert!(put_in_buffer_truncated(&mut buffer, "aéé").unwrap());
+        let written: Vec<i32> = data.iter().copied().take_while(|&c| c != 0).collect();
+        assert!(written == [0x61] || written == [0x61, 0xE9], "{written:?}");
+    }
+
+    #[test]
+    fn a_truncated_write_needs_room_for_the_terminator() {
+        let mut data: Vec<i32> = Vec::new();
+        let mut buffer = make_buffer(&mut data);
+        assert!(put_in_buffer_truncated(&mut buffer, "a").is_err());
+    }
 
     fn make_buffer(data: &mut Vec<i32>) -> Buffer<'_> {
         let len = data.len();

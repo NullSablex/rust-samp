@@ -71,8 +71,10 @@ pub mod panic_guard;
 pub mod pawn_include;
 pub mod plugin;
 pub(crate) mod runtime;
+pub mod stall;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod throttle;
 pub mod timer;
 pub mod worker;
 

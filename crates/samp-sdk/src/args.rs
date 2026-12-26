@@ -144,6 +144,15 @@ impl<'a> Args<'a> {
         self.offset = 0;
     }
 
+    /// Moves the [`next_arg`] cursor to argument `offset` (0-based), for a
+    /// native that read the leading arguments with [`get`](Args::get) and
+    /// wants the rest from the cursor.
+    ///
+    /// [`next_arg`]: Args::next_arg
+    pub fn seek(&mut self, offset: usize) {
+        self.offset = offset;
+    }
+
     /// How many arguments were received.
     ///
     /// Reads from `args[0]` (total bytes) and divides by 4 (cell size).

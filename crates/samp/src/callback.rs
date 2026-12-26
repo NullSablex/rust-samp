@@ -37,7 +37,7 @@
 use samp_sdk::amx::Amx;
 use samp_sdk::args::Args;
 use samp_sdk::call::Arg;
-use samp_sdk::cell::AmxString;
+use samp_sdk::cell::{AmxString, Ref};
 use samp_sdk::error::{AmxError, AmxResult};
 
 use crate::amx::{AmxExt, AmxIdent};
@@ -49,6 +49,46 @@ pub struct Callback {
     name: String,
     args: Vec<Arg>,
     script: Option<AmxIdent>,
+}
+
+/// What [`Callback::capture_lenient`] had to forgive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormatIssues {
+    /// Letters it did not recognise, in order; each was skipped.
+    pub unknown: Vec<char>,
+    /// Arguments the format named but the script did not pass; each was read
+    /// as `0` or an empty string.
+    pub missing: usize,
+}
+
+impl FormatIssues {
+    /// Nothing was forgiven.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.unknown.is_empty() && self.missing == 0
+    }
+}
+
+impl std::fmt::Display for FormatIssues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut sep = "";
+        if !self.unknown.is_empty() {
+            let letters: String = self.unknown.iter().collect();
+            write!(
+                f,
+                "unknown specifier(s) '{letters}' skipped (only d, i, f, s are recognised)"
+            )?;
+            sep = "; ";
+        }
+        if self.missing > 0 {
+            write!(
+                f,
+                "{sep}{} argument(s) missing, passed as 0 or \"\"",
+                self.missing
+            )?;
+        }
+        Ok(())
+    }
 }
 
 impl Callback {
@@ -72,6 +112,65 @@ impl Callback {
             args: captured,
             script: Some(amx.ident()),
         })
+    }
+
+    /// Like [`capture`](Self::capture), but forgiving: the way most plugins
+    /// that predate this SDK read callback formats, and what their scripts
+    /// rely on.
+    ///
+    /// Takes `name` and `format` already read, and reads the variadic
+    /// arguments from the cursor of `args`. A letter other than `d`, `i`, `f`
+    /// or `s` is skipped without consuming an argument, and an argument the
+    /// script did not pass reads as `0` or an empty string. Both are counted
+    /// in the returned [`FormatIssues`] for the plugin to report: refusing
+    /// would turn a typo that used to work into a call that no longer runs.
+    ///
+    /// Prefer [`capture`](Self::capture) in a new API; this one exists for
+    /// compatibility.
+    pub fn capture_lenient(
+        amx: &Amx,
+        args: &mut Args<'_>,
+        name: impl Into<String>,
+        format: &str,
+    ) -> (Self, FormatIssues) {
+        let mut issues = FormatIssues::default();
+        let mut captured = Vec::with_capacity(format.len());
+        for letter in format.chars() {
+            let arg = match letter {
+                'd' | 'i' => Arg::Int(args.next_arg::<Ref<i32>>().map_or_else(
+                    || {
+                        issues.missing += 1;
+                        0
+                    },
+                    |v| *v,
+                )),
+                'f' => Arg::Float(args.next_arg::<Ref<f32>>().map_or_else(
+                    || {
+                        issues.missing += 1;
+                        0.0
+                    },
+                    |v| *v,
+                )),
+                's' => Arg::Str(args.next_arg::<AmxString>().map_or_else(
+                    || {
+                        issues.missing += 1;
+                        String::new()
+                    },
+                    |v| v.to_string(),
+                )),
+                other => {
+                    issues.unknown.push(other);
+                    continue;
+                }
+            };
+            captured.push(arg);
+        }
+        let callback = Self {
+            name: name.into(),
+            args: captured,
+            script: Some(amx.ident()),
+        };
+        (callback, issues)
     }
 
     /// A callback built in Rust. Without a script it is called in the first
@@ -149,6 +248,30 @@ impl Callback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_issues_say_what_was_forgiven() {
+        assert!(FormatIssues::default().is_empty());
+        assert_eq!(FormatIssues::default().to_string(), "");
+        let both = FormatIssues {
+            unknown: vec!['x', 'q'],
+            missing: 2,
+        };
+        assert!(!both.is_empty());
+        assert_eq!(
+            both.to_string(),
+            "unknown specifier(s) 'xq' skipped (only d, i, f, s are recognised); \
+             2 argument(s) missing, passed as 0 or \"\""
+        );
+        let missing = FormatIssues {
+            unknown: Vec::new(),
+            missing: 1,
+        };
+        assert_eq!(
+            missing.to_string(),
+            "1 argument(s) missing, passed as 0 or \"\""
+        );
+    }
 
     #[test]
     fn an_empty_name_calls_nothing() {
