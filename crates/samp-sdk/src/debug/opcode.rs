@@ -16,9 +16,10 @@ use std::collections::HashMap;
 /// [`Amx::opcode_table`](crate::amx::Amx::opcode_table).
 pub const OP_NUM_OPCODES: usize = 158;
 
-/// Marks a variable-length instruction in [`OP_PARAMS`] (`casetbl`/`switch`,
-/// or an invalid opcode): the operand count is not known statically, so a
-/// scanner cannot compute where the next instruction starts.
+/// Marks a variable-length instruction in [`OP_PARAMS`] (`casetbl`, the
+/// obsolete `file`/`symbol`, or an invalid opcode): the operand count is not
+/// known statically, so a scanner cannot compute where the next instruction
+/// starts.
 pub const OP_VARIABLE_LENGTH: u8 = 99;
 
 /// Inline operand cells per opcode, derived from `amx_BrowseRelocate` in
@@ -29,7 +30,7 @@ pub const OP_PARAMS: [u8; OP_NUM_OPCODES] = [
     99,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,0,1,0,1,1,1,1,1,0,0,0,
     0,0,1,1,1,1,0,0,1,1,0,0,0,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1,1,1,1,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,
-    0,1,1,0,0,0,1,1,0,1,1,1,1,1,0,1,0,0,0,0,0,99,99,0,0,1,0,2,1,0,2,2,2,2,3,
+    0,1,1,0,0,0,1,1,0,1,1,1,1,1,0,1,99,2,99,2,0,1,99,0,0,1,0,2,1,0,2,2,2,2,3,
     3,3,3,4,4,4,4,5,5,5,5,2,2,2,2,
 ];
 
@@ -221,6 +222,20 @@ impl OpcodeMap {
 
 #[cfg(test)]
 mod tests {
+    // Operand counts `amx_BrowseRelocate` gives the opcodes that used to be
+    // wrong: `switch` takes one cell (the `casetbl` address), the obsolete
+    // `line`/`srange` take two, `file`/`symbol` are variable-length.
+    #[test]
+    fn operands_follow_browse_relocate() {
+        assert_eq!(super::operand_cells(129), Some(1)); // switch
+        assert_eq!(super::operand_cells(125), Some(2)); // line
+        assert_eq!(super::operand_cells(127), Some(2)); // srange
+        assert_eq!(super::operand_cells(124), None); // file
+        assert_eq!(super::operand_cells(126), None); // symbol
+        assert_eq!(super::operand_cells(130), None); // casetbl
+        assert_eq!(super::operand_cells(136), Some(1)); // symtag
+    }
+
     use super::*;
 
     #[test]

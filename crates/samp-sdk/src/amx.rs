@@ -380,6 +380,10 @@ impl Amx {
         buf.push(argc_bytes);
         buf.extend_from_slice(params);
 
+        // `amx_Callback` clears `amx->error` before calling a native and reads
+        // it afterwards; do the same, so an error left over from earlier is not
+        // reported as this native's.
+        unsafe { (*amx_ptr.as_ptr()).error = 0 };
         let retval = native(self.ptr, buf.as_mut_ptr());
         // Surface VM-side errors set by the native into `amx.error`.
         // SAFETY: `amx_ptr` already validated above.
@@ -448,7 +452,12 @@ impl Amx {
         self.get_ref(cell_ptr)
     }
 
-    /// Flags of the loaded `.amx`.
+    /// Flags from the `.amx` **file header** (`amx_Flags` reads `hdr->flags`).
+    ///
+    /// These are the compiler's flags (`DEBUG`, `COMPACT`, `NOCHECKS`, ...). The
+    /// runtime bits the loader sets — `RELOC` above all — live in the `AMX`
+    /// structure, not in the header, so `flags().contains(AmxFlags::RELOC)` is
+    /// never true. Use [`vm_flags`](Self::vm_flags) for the VM's state.
     ///
     /// # Errors
     /// Propagates any [`AmxError`] returned by `amx_Flags` — in practice, it
@@ -460,6 +469,21 @@ impl Amx {
         amx_try!(flags(self.ptr, &raw mut value));
 
         Ok(AmxFlags::from_bits_truncate(value))
+    }
+
+    /// Flags of the loaded VM — the `flags` field of the `AMX` structure.
+    ///
+    /// Unlike [`flags`](Self::flags), which reads the file header, this includes
+    /// the bits the loader sets at runtime: `RELOC` once `amx_Init` has relocated
+    /// the code (on a computed-goto VM the opcodes are then handler addresses),
+    /// `NTVREG` once every native is registered. Returns `None` for a null VM.
+    #[must_use]
+    pub fn vm_flags(&self) -> Option<AmxFlags> {
+        let amx = NonNull::new(self.ptr)?.as_ptr();
+        let raw = unsafe { std::ptr::addr_of!((*amx).flags).read_unaligned() };
+        // `AMX::flags` is an `int`; every defined bit fits in the low 16.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Some(AmxFlags::from_bits_truncate(raw as u16))
     }
 
     /// Returns the VM's opcode dispatch table (`amx_opcodelist`): `count` raw
@@ -477,9 +501,10 @@ impl Amx {
     /// the SDK does not hardcode the VM's opcode count. Returns `None` only when
     /// the table cannot be obtained (null VM/table).
     ///
-    /// The `AMX_FLAG_RELOC` header bit is intentionally **not** consulted: it is
-    /// set by the loader in the file header and may not yet be visible at
-    /// `AmxLoad` time, even though the dispatch table is already available. A
+    /// `AMX_FLAG_RELOC` is intentionally **not** consulted. It is never in the
+    /// file header (the loader sets it only in the `AMX` structure, see
+    /// [`vm_flags`](Self::vm_flags)), and the dispatch table does not depend on
+    /// it: the table exists whether or not the code was relocated yet. A
     /// non-computed-goto VM would return a table whose addresses simply never
     /// match a real opcode, so inverting it is harmless (the consumer finds no
     /// match and treats the code value as a raw opcode).
@@ -555,6 +580,7 @@ impl Amx {
     ///   something was pushed and not yet consumed) — the corrective path for a
     ///   `push` sequence that failed part-way through `exec_public!`. A balanced
     ///   `exec` leaves `stk` back at the captured value, making this a no-op.
+    ///   Rewinding also resets `paramcount`, which counted the dropped cells.
     #[inline]
     pub(crate) fn release_scope(&self, hea: i32, stk: i32) {
         if let Some(mut amx) = self.amx() {
@@ -564,6 +590,11 @@ impl Amx {
             }
             if stk >= 0 && stk <= amx.stp && amx.stk < stk {
                 amx.stk = stk;
+                // `amx_Push` counts every argument in `paramcount`, and only
+                // `amx_Exec` resets it. Dropping the pushed cells without
+                // resetting the count would make the next `exec` push a stale
+                // argument count for the public it runs.
+                amx.paramcount = 0;
             }
         }
     }
@@ -584,11 +615,19 @@ impl Amx {
         Ok(())
     }
 
-    /// Length in characters of an AMX string at address `value`.
+    /// Length in characters of the AMX string at the physical address `value`.
+    ///
+    /// `amx_StrLen` does not validate the pointer: it reads memory until it
+    /// finds the terminator, so a pointer that is not a live, terminated AMX
+    /// string is undefined behaviour — which a safe function must not allow.
+    /// Use [`AmxString::len`] on a string obtained through the SDK instead.
     ///
     /// # Errors
-    /// `AmxError::MemoryAccess` if `value` does not point to valid memory in
-    /// the script space. Other [`AmxError`] are propagated from `amx_StrLen`.
+    /// `AmxError::Params` if `value` is null.
+    #[deprecated(
+        since = "3.7.0",
+        note = "reads an unchecked raw pointer; use `AmxString::len` instead"
+    )]
     pub fn strlen(&self, value: *const i32) -> AmxResult<usize> {
         let strlen = StrLen::try_from_table(self.table()?).ok_or(AmxError::NotFound)?;
         let mut len = 0;
@@ -666,17 +705,25 @@ impl Amx {
         read_reg!(self.hlw)
     }
 
-    /// Primary register (`pri`) — the VM's main accumulator. In a debug hook it
-    /// holds the operand the next instruction will act on; e.g. for `OP_BOUNDS`
-    /// it is the index being range-checked.
+    /// Primary register (`pri`) — the VM's main accumulator, as last stored in
+    /// the `AMX` structure.
+    ///
+    /// **Not current inside a debug hook.** The VM keeps `pri` in a local while
+    /// it runs; before calling `amx->debug` (`OP_BREAK`) it stores only `frm`,
+    /// `stk`, `hea` and `cip`. `pri` is written back only on `AMX_ERR_SLEEP` and
+    /// when `amx_Exec` returns, so in the hook this value is stale — left over
+    /// from an earlier execution. Do not use it to predict the next instruction.
     #[must_use]
     pub fn pri(&self) -> Option<i32> {
         read_reg!(self.pri)
     }
 
-    /// Alternate register (`alt`) — the VM's secondary accumulator. For the
-    /// division opcodes (`OP_DIV`/`OP_SDIV`) it holds the divisor, so reading it
-    /// in a debug hook lets a debugger detect a divide-by-zero before it aborts.
+    /// Alternate register (`alt`) — the VM's secondary accumulator, as last
+    /// stored in the `AMX` structure.
+    ///
+    /// **Not current inside a debug hook**, for the same reason as
+    /// [`pri`](Self::pri): `OP_BREAK` does not store it before calling
+    /// `amx->debug`, so the value is stale there.
     #[must_use]
     pub fn alt(&self) -> Option<i32> {
         read_reg!(self.alt)
@@ -1058,6 +1105,26 @@ mod vm_tests {
     fn a_null_function_table_resolves_to_nothing() {
         use crate::exports::{Exec, Export};
         assert!(Exec::try_from_table(0).is_none());
+    }
+
+    /// A push sequence that failed part-way leaves cells on the stack and a
+    /// count in `paramcount`. Rewinding the scope must drop both, or the next
+    /// `amx_Exec` hands the public a stale argument count.
+    #[test]
+    fn rewinding_the_scope_resets_the_pushed_argument_count() {
+        let mut data = vec![0u8; 256];
+        with_amx(&mut data, 0, 0, 64, 184, |amx| {
+            let p = amx.amx().expect("non-null").as_ptr();
+            unsafe { std::ptr::addr_of_mut!((*p).paramcount).write_unaligned(2) };
+            amx.release_scope(64, 192);
+            let (stk, count) = unsafe {
+                (
+                    std::ptr::addr_of!((*p).stk).read_unaligned(),
+                    std::ptr::addr_of!((*p).paramcount).read_unaligned(),
+                )
+            };
+            assert_eq!((stk, count), (192, 0));
+        });
     }
 
     #[test]
