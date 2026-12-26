@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Rótulos do repositório: sincroniza a lista e rotula issues e PRs.
+"""Repository labels: syncs the label list and labels issues and PRs.
 
-Lê `.github/labels.json` e fala com a API REST do GitHub usando só a
-biblioteca padrão. Subcomandos:
+Reads `.github/labels.json` and talks to the GitHub REST API using only the
+standard library. Subcommands:
 
-  sync            cria ou atualiza os rótulos (renomeia os de `aliases`)
-  issue NUMBER    rotula uma issue pelo título, corpo e formulário
-  pr NUMBER       rotula um PR pelo título e pelos arquivos alterados
-  backfill        rotula todas as issues e PRs abertos
+  sync            creates or updates the labels (renames those in `aliases`)
+  issue NUMBER    labels an issue from its title, body and form answers
+  pr NUMBER       labels a PR from its title and the files it changes
+  backfill        labels every open issue and PR
 
-Variáveis: GITHUB_TOKEN, GITHUB_REPOSITORY e, opcionalmente,
-LABELS_CONFIG (caminho do JSON) e DRY_RUN=1 (só mostra o que faria).
+Environment: GITHUB_TOKEN, GITHUB_REPOSITORY and, optionally,
+LABELS_CONFIG (path to the JSON) and DRY_RUN=1 (only print what it would do).
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def quote(name: str) -> str:
     return urllib.parse.quote(name, safe="")
 
 
-# --- sincronização -----------------------------------------------------------
+# --- sync ------------------------------------------------------------------
 
 
 def sync(cfg: dict) -> None:
@@ -79,27 +79,27 @@ def sync(cfg: dict) -> None:
         want = {"name": lab["name"], "color": lab["color"], "description": lab["description"]}
         current = lower.get(lab["name"].lower())
         if current is None:
-            # Renomear um alias preserva o rótulo nas issues e PRs antigos.
+            # Renaming an alias keeps the label on older issues and PRs.
             current = next((lower[a.lower()] for a in lab.get("aliases", []) if a.lower() in lower), None)
         if current is None:
-            print(f"criar {lab['name']}")
+            print(f"create {lab['name']}")
             if not DRY:
                 request("POST", f"{repo()}/labels", want)
             continue
         old = existing[current]
         if (old["name"], old["color"], old.get("description") or "") == (want["name"], want["color"], want["description"]):
             continue
-        print(f"atualizar {current} -> {lab['name']}")
+        print(f"update {current} -> {lab['name']}")
         if not DRY:
             request("PATCH", f"{repo()}/labels/{quote(current)}", {"new_name": want["name"], "color": want["color"], "description": want["description"]})
         lower.pop(current.lower(), None)
         lower[lab["name"].lower()] = lab["name"]
         existing[lab["name"]] = {**old, **want}
-        # Um alias que já convive com o rótulo novo fica: apagá-lo o tiraria
-        # também das issues e PRs antigos.
+        # An alias that already coexists with the new label stays: deleting it
+        # would also remove it from older issues and PRs.
 
 
-# --- classificação -----------------------------------------------------------
+# --- classification--------------------------------------------------------
 
 
 def matches(patterns: list[str], text: str) -> bool:
@@ -112,7 +112,7 @@ def from_title(cfg: dict, title: str) -> set[str]:
         return set()
     out = set()
     kind, scope = m["type"].lower(), (m["scope"] or "").lower()
-    # `build(deps)`, `ci(deps)`, `build(toolchain)`: é atualização, não build.
+    # `build(deps)`, `ci(deps)`, `build(toolchain)`: an update, not a build change.
     if scope.startswith("deps") or scope == "toolchain":
         out.add("dependencies")
     elif kind in cfg["types"]:
@@ -123,7 +123,7 @@ def from_title(cfg: dict, title: str) -> set[str]:
 
 
 def form_answers(body: str) -> dict[str, str]:
-    """Respostas de um formulário de issue: `### Pergunta` seguida do valor."""
+    """Answers of an issue form: `### Question` followed by the value."""
     out, parts = {}, re.split(r"^###\s+(.+?)\s*$", body or "", flags=re.MULTILINE)
     for i in range(1, len(parts) - 1, 2):
         out[parts[i].strip().lower()] = parts[i + 1].strip()
@@ -168,7 +168,7 @@ def classify_pr(cfg: dict, pr: dict, files: list[str]) -> set[str]:
 
 
 def managed(cfg: dict) -> set[str]:
-    """Rótulos que o script pode tirar de um PR quando deixam de valer."""
+    """Labels the script may remove from a PR once they no longer apply."""
     names = {a["label"] for a in cfg.get("areas", [])}
     names.update(cfg["types"].values())
     for rule in cfg.get("rules", []):
@@ -196,10 +196,10 @@ def label_issue(cfg: dict, issue: dict, opened: bool = False) -> None:
     owner = os.environ["GITHUB_REPOSITORY"].split("/")[0].lower()
     have = {lab["name"] for lab in issue["labels"]}
     author = (issue.get("user") or {}).get("login", "").lower()
-    # Só na abertura: uma issue antiga já passou pelo mantenedor.
+    # Only when opened: an older issue has already been seen by the maintainer.
     if opened and author not in (owner, "github-actions[bot]"):
         want.add("triage")
-    # Issue: só acrescenta. O que alguém tirou ou pôs à mão fica.
+    # Issues only gain labels: whatever someone added or removed by hand stays.
     apply(issue["number"], want, have, set())
 
 
