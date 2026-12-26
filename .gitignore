@@ -14,7 +14,7 @@ notes/
 # MkDocs build output
 site/
 
-# Build script output (scripts/build-{linux,windows}.sh)
+# Plugin binaries from `cargo xtask dist`
 dist/
 
 # Benchmark artifacts (from local cargo bench runs — benches are dev-local only)

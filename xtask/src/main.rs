@@ -4,6 +4,7 @@
 //! and nothing here belongs in a plugin.
 
 mod abi;
+mod dist;
 mod omp;
 mod roundtrip;
 
@@ -67,6 +68,19 @@ enum Command {
         #[arg(long)]
         xwin: Option<PathBuf>,
     },
+    /// Build a plugin for Linux and Windows and copy both binaries into `dist/`.
+    Dist {
+        /// The workspace package to build, e.g. `counter`.
+        #[arg(short, long)]
+        package: String,
+        /// SA-MP only: enables the plugin's `samp-only` feature and builds the
+        /// `.dll` with MinGW instead of MSVC.
+        #[arg(long)]
+        samp_only: bool,
+        /// The cargo profile.
+        #[arg(long, default_value = "release")]
+        profile: String,
+    },
     /// Generate the showcase's set/get round trips from the generated wrappers.
     Roundtrip {
         /// Fail if the committed file differs from what would be generated.
@@ -91,6 +105,15 @@ fn main() -> ExitCode {
             release,
         }),
         Command::Roundtrip { check } => roundtrip::run(check),
+        Command::Dist {
+            package,
+            samp_only,
+            profile,
+        } => dist::run(&dist::Options {
+            package,
+            samp_only,
+            profile,
+        }),
         Command::Vtable {
             class,
             header,

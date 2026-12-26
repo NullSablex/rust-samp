@@ -257,8 +257,7 @@
         "Build and tooling (xtask)"
       ],
       "paths": [
-        "^xtask/",
-        "^scripts/"
+        "^xtask/"
       ],
       "keywords": [
         "\\bxtask\\b"

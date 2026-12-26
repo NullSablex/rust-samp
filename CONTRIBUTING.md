@@ -47,6 +47,21 @@ cargo fmt --check
 cargo xwin build --xwin-arch x86 --target i686-pc-windows-msvc
 ```
 
+**Both binaries of a plugin at once**, into `dist/` (the Linux `.so` and the
+Windows `.dll`; `cargo xwin` from Linux, `cross` from Windows):
+```bash
+cargo xtask dist -p counter               # SA-MP + native open.mp
+cargo xtask dist -p hello --samp-only     # SA-MP only: MinGW .dll
+cargo xtask dist -p counter --profile dev # debug build
+```
+
+**Benchmarks** (not in CI — shared runners are too noisy to measure with):
+```bash
+cargo bench -p rust-samp-sdk -p rust-samp --target i686-unknown-linux-gnu
+cargo bench -p rust-samp-sdk -p rust-samp --target i686-unknown-linux-gnu -- --save-baseline main
+cargo bench -p rust-samp-sdk -p rust-samp --target i686-unknown-linux-gnu -- --baseline main
+```
+
 ## Project structure
 
 A Cargo workspace of crates:
@@ -57,7 +72,7 @@ crates/
   samp-sdk/      ← FFI bindings to the AMX VM and the open.mp component ABI
   samp-codegen/  ← proc macros (#[native], initialize_plugin!, derive SampPlugin)
 examples/        ← hello / counter / advanced / sink-demo / omp-showcase plugins
-xtask/           ← repository tooling (`cargo xtask`): wrapper generation, ABI checks
+xtask/           ← repository tooling (`cargo xtask`): wrapper generation, ABI checks, `dist`
 fuzz/            ← cargo-fuzz targets for the parsers that read outside input
 docs/            ← Zensical sources (`zensical.toml`), published to GitHub Pages
 ```
