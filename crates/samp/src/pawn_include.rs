@@ -654,6 +654,516 @@ pub(crate) fn check_if_requested() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Generating from a template
+// ---------------------------------------------------------------------------
+
+/// Why a template could not be rendered.
+///
+/// Each variant is a mistake that would otherwise ship as a broken include, so
+/// rendering reports it instead of guessing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateError {
+    /// `{{SOMETHING}}` with no value behind it.
+    UnknownPlaceholder { name: String },
+    /// `{{NATIVE:Name}}` naming a native the plugin does not register.
+    UnknownNative { native: String },
+    /// A registered native that no placeholder emits, with no `{{NATIVES}}` to
+    /// collect it: it would be missing from the include.
+    NativeNotPlaced { native: String },
+    /// A `{{` with no `}}` after it.
+    UnclosedPlaceholder { at: usize },
+    /// The same declaration emitted twice: Pawn rejects the second as a symbol
+    /// that is already defined.
+    PlacedTwice { native: String },
+}
+
+impl fmt::Display for TemplateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownPlaceholder { name } => {
+                write!(
+                    f,
+                    "{{{{{name}}}}} has no value; pass it with .var(\"{name}\", …)"
+                )
+            }
+            Self::UnknownNative { native } => {
+                write!(
+                    f,
+                    "{{{{NATIVE:{native}}}}} names a native this plugin does not register"
+                )
+            }
+            Self::NativeNotPlaced { native } => write!(
+                f,
+                "{native} is registered but the template never places it; \
+                 name it with {{{{NATIVE:{native}}}}} or add {{{{NATIVES}}}}"
+            ),
+            Self::PlacedTwice { native } => write!(
+                f,
+                "{native} is placed twice; Pawn rejects the second declaration as \
+                 an already defined symbol"
+            ),
+            Self::UnclosedPlaceholder { at } => {
+                write!(
+                    f,
+                    "a placeholder opened at byte {at} is never closed with }}}}"
+                )
+            }
+        }
+    }
+}
+
+/// A Pawn include written by hand, with the declarations filled in.
+///
+/// The prose, the sections, the constants and the callback documentation stay in
+/// the template, where they belong; every `native` line comes from the Rust
+/// signature, so it cannot drift. This is the middle ground between generating
+/// the whole file — which throws the documentation away — and maintaining it by
+/// hand, which drifts.
+///
+/// Placeholders, all written `{{NAME}}`:
+///
+/// | Placeholder | Becomes |
+/// | ----------- | ------- |
+/// | `{{NATIVES}}` | every declaration not placed individually, in registration order |
+/// | `{{NATIVE:Name}}` | that one declaration |
+/// | `{{NATIVE:Name as Alias}}` | `native Alias(…) = Name;`, the aliased form |
+/// | `{{PLUGIN}}` | the plugin's crate name |
+/// | `{{GUARD}}` | `_<plugin>_included`, the usual include guard symbol |
+/// | anything else | what [`Template::var`] supplied, or an error |
+///
+/// ```rust,no_run
+/// # fn pawn_native_decls() -> Vec<&'static str> { vec![] }
+/// # fn example() -> std::io::Result<()> {
+/// let template = std::fs::read_to_string("include/my_plugin.inc.in")?;
+///
+/// samp::pawn_include::Template::new(&template, &pawn_native_decls())
+///     .var("VERSION", env!("CARGO_PKG_VERSION"))
+///     .write("include/my_plugin.inc")
+///     .expect("the template and the natives agree");
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A native the template never places is an error, not a silent omission: that
+/// is the drift this exists to prevent.
+pub struct Template<'a> {
+    source: &'a str,
+    /// Callbacks the plugin says it calls, for `{{CALLBACKS}}`.
+    callbacks: Vec<String>,
+    /// Doc comment of each native, aligned with `natives`.
+    docs: Vec<String>,
+    /// Whether a placed declaration is preceded by its documentation.
+    with_docs: bool,
+    /// Each declaration as `#[native]` rendered it, paired with the native's
+    /// name. Kept side by side so a placeholder naming one and `{{NATIVES}}`
+    /// collecting the rest agree on which is which.
+    natives: Vec<(String, String)>,
+    vars: Vec<(String, String)>,
+    plugin_name: String,
+}
+
+impl<'a> Template<'a> {
+    /// Takes the template's text and the declarations to place into it, as
+    /// `pawn_native_decls()` produces them.
+    #[must_use]
+    pub fn new(source: &'a str, decls: &[&str]) -> Self {
+        let natives = decls
+            .iter()
+            .map(|decl| {
+                // A `raw` native comes rendered commented out; its name is still
+                // in there, and placing it by name is how a template gives it
+                // the argument list the signature does not have.
+                let body = decl.trim_start().trim_start_matches("//").trim_start();
+                let name = parse(body)
+                    .first()
+                    .map(|d| d.name.clone())
+                    .unwrap_or_default();
+                ((*decl).to_string(), name)
+            })
+            .collect();
+
+        Self {
+            source,
+            docs: crate::runtime::Runtime::try_get()
+                .map(|rt| rt.native_docs().iter().map(|d| (*d).to_string()).collect())
+                .unwrap_or_default(),
+            with_docs: false,
+            natives,
+            callbacks: crate::runtime::Runtime::try_get()
+                .map(|rt| {
+                    rt.callback_decls()
+                        .iter()
+                        .map(|c| (*c).to_string())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            vars: Vec::new(),
+            plugin_name: String::new(),
+        }
+    }
+
+    /// Supplies one `{{NAME}}`. The last value for a name wins.
+    #[must_use]
+    pub fn var(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.vars.push((name.into(), value.into()));
+        self
+    }
+
+    /// The doc comment of each native, in the order the declarations came.
+    ///
+    /// Defaults to what `#[native]` captured from the Rust doc comments, so this
+    /// is for generating an include without a plugin loaded — from a test.
+    #[must_use]
+    pub fn docs(mut self, docs: &[&str]) -> Self {
+        self.docs = docs.iter().map(|d| (*d).to_string()).collect();
+        self
+    }
+
+    /// Puts each native's documentation above its declaration, as a Pawn
+    /// documentation comment.
+    ///
+    /// Off by default: a template that documents each native in its own prose
+    /// should not get a second copy. With it on, the documentation lives once,
+    /// next to the Rust code. `{{DOC:Name}}` places one on its own either way.
+    #[must_use]
+    pub fn with_docs(mut self) -> Self {
+        self.with_docs = true;
+        self
+    }
+
+    /// The callbacks `{{CALLBACKS}}` should forward.
+    ///
+    /// Defaults to what `initialize_plugin!` declared in `callbacks: [...]`, so
+    /// this is for generating an include without a plugin loaded — from a test.
+    #[must_use]
+    pub fn callbacks(mut self, callbacks: &[&str]) -> Self {
+        self.callbacks = callbacks.iter().map(|c| (*c).to_string()).collect();
+        self
+    }
+
+    /// Names the plugin, for `{{PLUGIN}}` and `{{GUARD}}`.
+    ///
+    /// Defaults to the name the plugin registered, which is its crate name.
+    #[must_use]
+    pub fn plugin_name(mut self, name: impl Into<String>) -> Self {
+        self.plugin_name = name.into();
+        self
+    }
+
+    /// Renders the include.
+    ///
+    /// # Errors
+    /// Returns every [`TemplateError`] found, in the order they were met, so one
+    /// pass names all of them rather than one per run.
+    pub fn render(&self) -> Result<String, Vec<TemplateError>> {
+        let mut out = String::with_capacity(self.source.len() + 256);
+        let mut errors = Vec::new();
+        let mut placed: Vec<usize> = Vec::new();
+        let mut emitted: Vec<String> = Vec::new();
+        let mut rest = self.source;
+        let mut consumed = 0usize;
+
+        while let Some(open) = rest.find("{{") {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 2..];
+
+            let Some(close) = after.find("}}") else {
+                errors.push(TemplateError::UnclosedPlaceholder {
+                    at: consumed + open,
+                });
+                break;
+            };
+
+            let name = after[..close].trim();
+            match self.expand(name, &mut placed) {
+                Ok(text) => {
+                    // The same native under the same name twice is a Pawn error,
+                    // and the template is where it can still be caught.
+                    for declared in parse(&text) {
+                        if emitted.contains(&declared.name) {
+                            errors.push(TemplateError::PlacedTwice {
+                                native: declared.name.clone(),
+                            });
+                        } else {
+                            emitted.push(declared.name);
+                        }
+                    }
+                    out.push_str(&text);
+                }
+                Err(e) => errors.push(e),
+            }
+
+            consumed += open + 2 + close + 2;
+            rest = &after[close + 2..];
+        }
+
+        if errors.is_empty() {
+            out.push_str(rest);
+        }
+
+        // Everything not placed by name goes where `{{NATIVES}}` asked for it,
+        // and if nothing did, its absence is the error worth reporting.
+        for (i, (_, name)) in self.natives.iter().enumerate() {
+            if !placed.contains(&i) {
+                errors.push(TemplateError::NativeNotPlaced {
+                    native: name.clone(),
+                });
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(out)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Renders and writes the include to `path`.
+    ///
+    /// # Errors
+    /// The template's own errors, or the [`std::io::Error`] from writing.
+    pub fn write(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
+        let rendered = self.render().map_err(WriteError::Template)?;
+        std::fs::write(path, rendered).map_err(WriteError::Io)
+    }
+
+    /// Expands one placeholder, recording which declarations it consumed.
+    fn expand(&self, name: &str, placed: &mut Vec<usize>) -> Result<String, TemplateError> {
+        if name == "NATIVES" {
+            let mut lines = Vec::new();
+            for i in 0..self.natives.len() {
+                if !placed.contains(&i) {
+                    placed.push(i);
+                    lines.push(self.declaration(i, None));
+                }
+            }
+            // Documented declarations are blocks, so they read better separated.
+            let separator = if self.with_docs { "\n\n" } else { "\n" };
+            return Ok(lines.join(separator));
+        }
+
+        if let Some(spec) = name.strip_prefix("NATIVE:") {
+            let (native, alias) = match spec.split_once(" as ") {
+                Some((native, alias)) => (native.trim(), Some(alias.trim())),
+                None => (spec.trim(), None),
+            };
+            let Some(i) = self.natives.iter().position(|(_, name)| name == native) else {
+                return Err(TemplateError::UnknownNative {
+                    native: native.to_string(),
+                });
+            };
+            if !placed.contains(&i) {
+                placed.push(i);
+            }
+            return Ok(self.declaration(i, alias));
+        }
+
+        if let Some(native) = name.strip_prefix("DOC:") {
+            let native = native.trim();
+            let Some(i) = self.natives.iter().position(|(_, name)| name == native) else {
+                return Err(TemplateError::UnknownNative {
+                    native: native.to_string(),
+                });
+            };
+            return Ok(pawndoc(self.docs.get(i).map_or("", String::as_str)));
+        }
+
+        if name == "CALLBACKS" {
+            return Ok(self
+                .callbacks
+                .iter()
+                .map(|c| format!("forward {};", c.trim().trim_end_matches(';')))
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
+        if name == "PLUGIN" {
+            return Ok(self.name());
+        }
+        // `{{VERSION}}` is the plugin crate's version unless the caller
+        // supplied one: it is in every include header, and the SDK knows it.
+        if name == "VERSION"
+            && !self.vars.iter().any(|(key, _)| key == "VERSION")
+            && let Some(rt) = crate::runtime::Runtime::try_get()
+        {
+            return Ok(rt.plugin_version().to_string());
+        }
+        if name == "GUARD" {
+            return Ok(guard_symbol(&self.name()));
+        }
+
+        self.vars
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+            .ok_or_else(|| TemplateError::UnknownPlaceholder {
+                name: name.to_string(),
+            })
+    }
+
+    /// Declaration `i`, under `alias` if given, with its documentation above it
+    /// when the template asked for documentation.
+    fn declaration(&self, i: usize, alias: Option<&str>) -> String {
+        let (decl, native) = &self.natives[i];
+        let line = match alias {
+            Some(alias) => alias_line(decl, native, alias),
+            None => decl.clone(),
+        };
+
+        if !self.with_docs {
+            return line;
+        }
+        match pawndoc(self.docs.get(i).map_or("", String::as_str)) {
+            doc if doc.is_empty() => line,
+            doc => format!("{doc}\n{line}"),
+        }
+    }
+
+    fn name(&self) -> String {
+        if self.plugin_name.is_empty() {
+            crate::runtime::Runtime::try_get()
+                .map_or_else(|| String::from("plugin"), |rt| rt.plugin_name().to_string())
+        } else {
+            self.plugin_name.clone()
+        }
+    }
+}
+
+/// A template that could not be rendered, or could not be written.
+#[derive(Debug)]
+pub enum WriteError {
+    Template(Vec<TemplateError>),
+    Io(std::io::Error),
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Template(errors) => {
+                writeln!(f, "the template could not be rendered:")?;
+                for e in errors {
+                    writeln!(f, "  {e}")?;
+                }
+                Ok(())
+            }
+            Self::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for WriteError {}
+
+/// Renders a Rust doc comment as a Pawn documentation comment.
+///
+/// Pawn's own documentation format — what the open.mp includes use and what
+/// `pawncc -r` reads — is a `/** */` block of XML tags:
+///
+/// ```text
+/// /**
+///  * <summary>Set a player's position.</summary>
+///  * <param name="playerid">The ID of the player</param>
+///  * <returns>1 on success, 0 otherwise.</returns>
+///  */
+/// ```
+///
+/// The mapping from the Rust side stays close to how one writes Rust docs:
+///
+/// - the text becomes `<summary>`;
+/// - `@param name text` becomes `<param name="name">text</param>`;
+/// - `@returns`, `@remarks` and `@seealso` become those tags;
+/// - a line already starting with `<` passes through untouched, so an author who
+///   wants full pawndoc — `<library>`, `<em>`, nested markup — just writes it.
+///
+/// Text that is not passed through has `&`, `<` and `>` escaped, so a doc
+/// mentioning `a < b` cannot produce a broken tag.
+#[must_use]
+pub fn pawndoc(doc: &str) -> String {
+    if doc.trim().is_empty() {
+        return String::new();
+    }
+
+    fn escape(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+
+    let mut summary: Vec<String> = Vec::new();
+    let mut tagged: Vec<String> = Vec::new();
+
+    for line in doc.lines() {
+        let line = line.trim_end();
+        let trimmed = line.trim_start();
+
+        if trimmed.starts_with('<') {
+            tagged.push(trimmed.to_string());
+        } else if let Some(rest) = trimmed.strip_prefix("@param ") {
+            let (name, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            tagged.push(format!(
+                "<param name=\"{}\">{}</param>",
+                escape(name),
+                escape(text.trim())
+            ));
+        } else if let Some(rest) = trimmed.strip_prefix("@returns ") {
+            tagged.push(format!("<returns>{}</returns>", escape(rest.trim())));
+        } else if let Some(rest) = trimmed.strip_prefix("@remarks ") {
+            tagged.push(format!("<remarks>{}</remarks>", escape(rest.trim())));
+        } else if let Some(rest) = trimmed.strip_prefix("@seealso ") {
+            tagged.push(format!("<seealso name=\"{}\" />", escape(rest.trim())));
+        } else if !trimmed.is_empty() || !summary.is_empty() {
+            summary.push(escape(trimmed));
+        }
+    }
+
+    while summary.last().is_some_and(|l| l.is_empty()) {
+        summary.pop();
+    }
+
+    let mut body: Vec<String> = Vec::new();
+    if !summary.is_empty() {
+        // A one-line summary stays on one line, which is how the open.mp
+        // includes read; a longer one is wrapped as written.
+        if summary.len() == 1 {
+            body.push(format!("<summary>{}</summary>", summary[0]));
+        } else {
+            body.push("<summary>".to_string());
+            body.extend(summary.iter().map(|l| format!("  {l}")));
+            body.push("</summary>".to_string());
+        }
+    }
+    body.extend(tagged);
+
+    let mut out = String::from("/**\n");
+    for line in body {
+        if line.is_empty() {
+            out.push_str(" *\n");
+        } else {
+            out.push_str(&format!(" * {line}\n"));
+        }
+    }
+    out.push_str(" */");
+    out
+}
+
+/// Turns a declaration into its aliased form: `native Alias(…) = original;`.
+fn alias_line(decl: &str, native: &str, alias: &str) -> String {
+    let renamed = decl.replacen(native, alias, 1);
+    match renamed.rfind(';') {
+        Some(at) => format!("{} = {native};", &renamed[..at]),
+        None => renamed,
+    }
+}
+
+/// The include guard a plugin name produces, with what Pawn rejects replaced.
+fn guard_symbol(plugin_name: &str) -> String {
+    let body: String = plugin_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("_{body}_included")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1181,514 +1691,4 @@ native Counter_Increment();
             .collect();
         assert_eq!(names, vec!["Alpha", "Zeta"]);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Generating from a template
-// ---------------------------------------------------------------------------
-
-/// Why a template could not be rendered.
-///
-/// Each variant is a mistake that would otherwise ship as a broken include, so
-/// rendering reports it instead of guessing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TemplateError {
-    /// `{{SOMETHING}}` with no value behind it.
-    UnknownPlaceholder { name: String },
-    /// `{{NATIVE:Name}}` naming a native the plugin does not register.
-    UnknownNative { native: String },
-    /// A registered native that no placeholder emits, with no `{{NATIVES}}` to
-    /// collect it: it would be missing from the include.
-    NativeNotPlaced { native: String },
-    /// A `{{` with no `}}` after it.
-    UnclosedPlaceholder { at: usize },
-    /// The same declaration emitted twice: Pawn rejects the second as a symbol
-    /// that is already defined.
-    PlacedTwice { native: String },
-}
-
-impl fmt::Display for TemplateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownPlaceholder { name } => {
-                write!(
-                    f,
-                    "{{{{{name}}}}} has no value; pass it with .var(\"{name}\", …)"
-                )
-            }
-            Self::UnknownNative { native } => {
-                write!(
-                    f,
-                    "{{{{NATIVE:{native}}}}} names a native this plugin does not register"
-                )
-            }
-            Self::NativeNotPlaced { native } => write!(
-                f,
-                "{native} is registered but the template never places it; \
-                 name it with {{{{NATIVE:{native}}}}} or add {{{{NATIVES}}}}"
-            ),
-            Self::PlacedTwice { native } => write!(
-                f,
-                "{native} is placed twice; Pawn rejects the second declaration as \
-                 an already defined symbol"
-            ),
-            Self::UnclosedPlaceholder { at } => {
-                write!(
-                    f,
-                    "a placeholder opened at byte {at} is never closed with }}}}"
-                )
-            }
-        }
-    }
-}
-
-/// A Pawn include written by hand, with the declarations filled in.
-///
-/// The prose, the sections, the constants and the callback documentation stay in
-/// the template, where they belong; every `native` line comes from the Rust
-/// signature, so it cannot drift. This is the middle ground between generating
-/// the whole file — which throws the documentation away — and maintaining it by
-/// hand, which drifts.
-///
-/// Placeholders, all written `{{NAME}}`:
-///
-/// | Placeholder | Becomes |
-/// | ----------- | ------- |
-/// | `{{NATIVES}}` | every declaration not placed individually, in registration order |
-/// | `{{NATIVE:Name}}` | that one declaration |
-/// | `{{NATIVE:Name as Alias}}` | `native Alias(…) = Name;`, the aliased form |
-/// | `{{PLUGIN}}` | the plugin's crate name |
-/// | `{{GUARD}}` | `_<plugin>_included`, the usual include guard symbol |
-/// | anything else | what [`Template::var`] supplied, or an error |
-///
-/// ```rust,no_run
-/// # fn pawn_native_decls() -> Vec<&'static str> { vec![] }
-/// # fn example() -> std::io::Result<()> {
-/// let template = std::fs::read_to_string("include/my_plugin.inc.in")?;
-///
-/// samp::pawn_include::Template::new(&template, &pawn_native_decls())
-///     .var("VERSION", env!("CARGO_PKG_VERSION"))
-///     .write("include/my_plugin.inc")
-///     .expect("the template and the natives agree");
-/// # Ok(())
-/// # }
-/// ```
-///
-/// A native the template never places is an error, not a silent omission: that
-/// is the drift this exists to prevent.
-pub struct Template<'a> {
-    source: &'a str,
-    /// Callbacks the plugin says it calls, for `{{CALLBACKS}}`.
-    callbacks: Vec<String>,
-    /// Doc comment of each native, aligned with `natives`.
-    docs: Vec<String>,
-    /// Whether a placed declaration is preceded by its documentation.
-    with_docs: bool,
-    /// Each declaration as `#[native]` rendered it, paired with the native's
-    /// name. Kept side by side so a placeholder naming one and `{{NATIVES}}`
-    /// collecting the rest agree on which is which.
-    natives: Vec<(String, String)>,
-    vars: Vec<(String, String)>,
-    plugin_name: String,
-}
-
-impl<'a> Template<'a> {
-    /// Takes the template's text and the declarations to place into it, as
-    /// `pawn_native_decls()` produces them.
-    #[must_use]
-    pub fn new(source: &'a str, decls: &[&str]) -> Self {
-        let natives = decls
-            .iter()
-            .map(|decl| {
-                // A `raw` native comes rendered commented out; its name is still
-                // in there, and placing it by name is how a template gives it
-                // the argument list the signature does not have.
-                let body = decl.trim_start().trim_start_matches("//").trim_start();
-                let name = parse(body)
-                    .first()
-                    .map(|d| d.name.clone())
-                    .unwrap_or_default();
-                ((*decl).to_string(), name)
-            })
-            .collect();
-
-        Self {
-            source,
-            docs: crate::runtime::Runtime::try_get()
-                .map(|rt| rt.native_docs().iter().map(|d| (*d).to_string()).collect())
-                .unwrap_or_default(),
-            with_docs: false,
-            natives,
-            callbacks: crate::runtime::Runtime::try_get()
-                .map(|rt| {
-                    rt.callback_decls()
-                        .iter()
-                        .map(|c| (*c).to_string())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            vars: Vec::new(),
-            plugin_name: String::new(),
-        }
-    }
-
-    /// Supplies one `{{NAME}}`. The last value for a name wins.
-    #[must_use]
-    pub fn var(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.vars.push((name.into(), value.into()));
-        self
-    }
-
-    /// The doc comment of each native, in the order the declarations came.
-    ///
-    /// Defaults to what `#[native]` captured from the Rust doc comments, so this
-    /// is for generating an include without a plugin loaded — from a test.
-    #[must_use]
-    pub fn docs(mut self, docs: &[&str]) -> Self {
-        self.docs = docs.iter().map(|d| (*d).to_string()).collect();
-        self
-    }
-
-    /// Puts each native's documentation above its declaration, as a Pawn
-    /// documentation comment.
-    ///
-    /// Off by default: a template that documents each native in its own prose
-    /// should not get a second copy. With it on, the documentation lives once,
-    /// next to the Rust code. `{{DOC:Name}}` places one on its own either way.
-    #[must_use]
-    pub fn with_docs(mut self) -> Self {
-        self.with_docs = true;
-        self
-    }
-
-    /// The callbacks `{{CALLBACKS}}` should forward.
-    ///
-    /// Defaults to what `initialize_plugin!` declared in `callbacks: [...]`, so
-    /// this is for generating an include without a plugin loaded — from a test.
-    #[must_use]
-    pub fn callbacks(mut self, callbacks: &[&str]) -> Self {
-        self.callbacks = callbacks.iter().map(|c| (*c).to_string()).collect();
-        self
-    }
-
-    /// Names the plugin, for `{{PLUGIN}}` and `{{GUARD}}`.
-    ///
-    /// Defaults to the name the plugin registered, which is its crate name.
-    #[must_use]
-    pub fn plugin_name(mut self, name: impl Into<String>) -> Self {
-        self.plugin_name = name.into();
-        self
-    }
-
-    /// Renders the include.
-    ///
-    /// # Errors
-    /// Returns every [`TemplateError`] found, in the order they were met, so one
-    /// pass names all of them rather than one per run.
-    pub fn render(&self) -> Result<String, Vec<TemplateError>> {
-        let mut out = String::with_capacity(self.source.len() + 256);
-        let mut errors = Vec::new();
-        let mut placed: Vec<usize> = Vec::new();
-        let mut emitted: Vec<String> = Vec::new();
-        let mut rest = self.source;
-        let mut consumed = 0usize;
-
-        while let Some(open) = rest.find("{{") {
-            out.push_str(&rest[..open]);
-            let after = &rest[open + 2..];
-
-            let Some(close) = after.find("}}") else {
-                errors.push(TemplateError::UnclosedPlaceholder {
-                    at: consumed + open,
-                });
-                break;
-            };
-
-            let name = after[..close].trim();
-            match self.expand(name, &mut placed) {
-                Ok(text) => {
-                    // The same native under the same name twice is a Pawn error,
-                    // and the template is where it can still be caught.
-                    for declared in parse(&text) {
-                        if emitted.contains(&declared.name) {
-                            errors.push(TemplateError::PlacedTwice {
-                                native: declared.name.clone(),
-                            });
-                        } else {
-                            emitted.push(declared.name);
-                        }
-                    }
-                    out.push_str(&text);
-                }
-                Err(e) => errors.push(e),
-            }
-
-            consumed += open + 2 + close + 2;
-            rest = &after[close + 2..];
-        }
-
-        if errors.is_empty() {
-            out.push_str(rest);
-        }
-
-        // Everything not placed by name goes where `{{NATIVES}}` asked for it,
-        // and if nothing did, its absence is the error worth reporting.
-        for (i, (_, name)) in self.natives.iter().enumerate() {
-            if !placed.contains(&i) {
-                errors.push(TemplateError::NativeNotPlaced {
-                    native: name.clone(),
-                });
-            }
-        }
-
-        if errors.is_empty() {
-            Ok(out)
-        } else {
-            Err(errors)
-        }
-    }
-
-    /// Renders and writes the include to `path`.
-    ///
-    /// # Errors
-    /// The template's own errors, or the [`std::io::Error`] from writing.
-    pub fn write(&self, path: impl AsRef<Path>) -> Result<(), WriteError> {
-        let rendered = self.render().map_err(WriteError::Template)?;
-        std::fs::write(path, rendered).map_err(WriteError::Io)
-    }
-
-    /// Expands one placeholder, recording which declarations it consumed.
-    fn expand(&self, name: &str, placed: &mut Vec<usize>) -> Result<String, TemplateError> {
-        if name == "NATIVES" {
-            let mut lines = Vec::new();
-            for i in 0..self.natives.len() {
-                if !placed.contains(&i) {
-                    placed.push(i);
-                    lines.push(self.declaration(i, None));
-                }
-            }
-            // Documented declarations are blocks, so they read better separated.
-            let separator = if self.with_docs { "\n\n" } else { "\n" };
-            return Ok(lines.join(separator));
-        }
-
-        if let Some(spec) = name.strip_prefix("NATIVE:") {
-            let (native, alias) = match spec.split_once(" as ") {
-                Some((native, alias)) => (native.trim(), Some(alias.trim())),
-                None => (spec.trim(), None),
-            };
-            let Some(i) = self.natives.iter().position(|(_, name)| name == native) else {
-                return Err(TemplateError::UnknownNative {
-                    native: native.to_string(),
-                });
-            };
-            if !placed.contains(&i) {
-                placed.push(i);
-            }
-            return Ok(self.declaration(i, alias));
-        }
-
-        if let Some(native) = name.strip_prefix("DOC:") {
-            let native = native.trim();
-            let Some(i) = self.natives.iter().position(|(_, name)| name == native) else {
-                return Err(TemplateError::UnknownNative {
-                    native: native.to_string(),
-                });
-            };
-            return Ok(pawndoc(self.docs.get(i).map_or("", String::as_str)));
-        }
-
-        if name == "CALLBACKS" {
-            return Ok(self
-                .callbacks
-                .iter()
-                .map(|c| format!("forward {};", c.trim().trim_end_matches(';')))
-                .collect::<Vec<_>>()
-                .join("\n"));
-        }
-        if name == "PLUGIN" {
-            return Ok(self.name());
-        }
-        // `{{VERSION}}` is the plugin crate's version unless the caller
-        // supplied one: it is in every include header, and the SDK knows it.
-        if name == "VERSION"
-            && !self.vars.iter().any(|(key, _)| key == "VERSION")
-            && let Some(rt) = crate::runtime::Runtime::try_get()
-        {
-            return Ok(rt.plugin_version().to_string());
-        }
-        if name == "GUARD" {
-            return Ok(guard_symbol(&self.name()));
-        }
-
-        self.vars
-            .iter()
-            .rev()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-            .ok_or_else(|| TemplateError::UnknownPlaceholder {
-                name: name.to_string(),
-            })
-    }
-
-    /// Declaration `i`, under `alias` if given, with its documentation above it
-    /// when the template asked for documentation.
-    fn declaration(&self, i: usize, alias: Option<&str>) -> String {
-        let (decl, native) = &self.natives[i];
-        let line = match alias {
-            Some(alias) => alias_line(decl, native, alias),
-            None => decl.clone(),
-        };
-
-        if !self.with_docs {
-            return line;
-        }
-        match pawndoc(self.docs.get(i).map_or("", String::as_str)) {
-            doc if doc.is_empty() => line,
-            doc => format!("{doc}\n{line}"),
-        }
-    }
-
-    fn name(&self) -> String {
-        if self.plugin_name.is_empty() {
-            crate::runtime::Runtime::try_get()
-                .map_or_else(|| String::from("plugin"), |rt| rt.plugin_name().to_string())
-        } else {
-            self.plugin_name.clone()
-        }
-    }
-}
-
-/// A template that could not be rendered, or could not be written.
-#[derive(Debug)]
-pub enum WriteError {
-    Template(Vec<TemplateError>),
-    Io(std::io::Error),
-}
-
-impl fmt::Display for WriteError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Template(errors) => {
-                writeln!(f, "the template could not be rendered:")?;
-                for e in errors {
-                    writeln!(f, "  {e}")?;
-                }
-                Ok(())
-            }
-            Self::Io(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for WriteError {}
-
-/// Renders a Rust doc comment as a Pawn documentation comment.
-///
-/// Pawn's own documentation format — what the open.mp includes use and what
-/// `pawncc -r` reads — is a `/** */` block of XML tags:
-///
-/// ```text
-/// /**
-///  * <summary>Set a player's position.</summary>
-///  * <param name="playerid">The ID of the player</param>
-///  * <returns>1 on success, 0 otherwise.</returns>
-///  */
-/// ```
-///
-/// The mapping from the Rust side stays close to how one writes Rust docs:
-///
-/// - the text becomes `<summary>`;
-/// - `@param name text` becomes `<param name="name">text</param>`;
-/// - `@returns`, `@remarks` and `@seealso` become those tags;
-/// - a line already starting with `<` passes through untouched, so an author who
-///   wants full pawndoc — `<library>`, `<em>`, nested markup — just writes it.
-///
-/// Text that is not passed through has `&`, `<` and `>` escaped, so a doc
-/// mentioning `a < b` cannot produce a broken tag.
-#[must_use]
-pub fn pawndoc(doc: &str) -> String {
-    if doc.trim().is_empty() {
-        return String::new();
-    }
-
-    fn escape(text: &str) -> String {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    }
-
-    let mut summary: Vec<String> = Vec::new();
-    let mut tagged: Vec<String> = Vec::new();
-
-    for line in doc.lines() {
-        let line = line.trim_end();
-        let trimmed = line.trim_start();
-
-        if trimmed.starts_with('<') {
-            tagged.push(trimmed.to_string());
-        } else if let Some(rest) = trimmed.strip_prefix("@param ") {
-            let (name, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            tagged.push(format!(
-                "<param name=\"{}\">{}</param>",
-                escape(name),
-                escape(text.trim())
-            ));
-        } else if let Some(rest) = trimmed.strip_prefix("@returns ") {
-            tagged.push(format!("<returns>{}</returns>", escape(rest.trim())));
-        } else if let Some(rest) = trimmed.strip_prefix("@remarks ") {
-            tagged.push(format!("<remarks>{}</remarks>", escape(rest.trim())));
-        } else if let Some(rest) = trimmed.strip_prefix("@seealso ") {
-            tagged.push(format!("<seealso name=\"{}\" />", escape(rest.trim())));
-        } else if !trimmed.is_empty() || !summary.is_empty() {
-            summary.push(escape(trimmed));
-        }
-    }
-
-    while summary.last().is_some_and(|l| l.is_empty()) {
-        summary.pop();
-    }
-
-    let mut body: Vec<String> = Vec::new();
-    if !summary.is_empty() {
-        // A one-line summary stays on one line, which is how the open.mp
-        // includes read; a longer one is wrapped as written.
-        if summary.len() == 1 {
-            body.push(format!("<summary>{}</summary>", summary[0]));
-        } else {
-            body.push("<summary>".to_string());
-            body.extend(summary.iter().map(|l| format!("  {l}")));
-            body.push("</summary>".to_string());
-        }
-    }
-    body.extend(tagged);
-
-    let mut out = String::from("/**\n");
-    for line in body {
-        if line.is_empty() {
-            out.push_str(" *\n");
-        } else {
-            out.push_str(&format!(" * {line}\n"));
-        }
-    }
-    out.push_str(" */");
-    out
-}
-
-/// Turns a declaration into its aliased form: `native Alias(…) = original;`.
-fn alias_line(decl: &str, native: &str, alias: &str) -> String {
-    let renamed = decl.replacen(native, alias, 1);
-    match renamed.rfind(';') {
-        Some(at) => format!("{} = {native};", &renamed[..at]),
-        None => renamed,
-    }
-}
-
-/// The include guard a plugin name produces, with what Pawn rejects replaced.
-fn guard_symbol(plugin_name: &str) -> String {
-    let body: String = plugin_name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    format!("_{body}_included")
 }
