@@ -25,6 +25,10 @@ packed struct). All return `None` when the `Amx` wraps a null pointer.
 | `amx.pri()`   | `pri`    | Primary accumulator — the operand the next opcode acts on. |
 | `amx.alt()`   | `alt`    | Alternate accumulator — e.g. the divisor of the division opcodes. |
 
+> Inside a debug hook `pri()` and `alt()` are stale: before calling the hook,
+> `OP_BREAK` stores only `frm`, `stk`, `hea` and `cip` back into the `AMX`.
+> They hold whatever the VM last saved.
+
 ## Cell access
 
 `Amx::read_cell` / `Amx::write_cell` resolve a data-segment address with

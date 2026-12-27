@@ -28,6 +28,30 @@ modes do not exist in that environment).
 | `ITimersComponent` missing while `enable_tick()` is on           | `ITimersComponent not found — on_tick will not be called`                                                  | Tick callback never fires on Open Multiplayer (SA-MP unaffected).        |
 | `ITimersComponent::create()` returned null                              | `failed to create timer on ITimersComponent — on_tick will not be called`                                  | Same as above; the heap handler is freed before the warning is emitted.  |
 
+## Slow natives
+
+The server runs every script, native and tick on one thread, so a native that
+waits freezes the whole server for as long as it waits — and nothing says so.
+Turn on the check once, usually in `on_load`:
+
+```rust
+samp::stall::warn_slow_natives(Some(std::time::Duration::from_millis(250)));
+```
+
+Every `#[native]` of the plugin that runs longer is logged:
+
+```
+[rust-samp] `mysql_connect` held the server thread for 10007 ms (limit 250 ms); the server did nothing else meanwhile
+```
+
+`None` turns it off again; off is the default, and costs one atomic load per
+native call. For code that is not a native — a tick, a callback, a call known
+to block — wrap it:
+
+```rust
+let conn = samp::stall::watch("connect", Duration::from_millis(250), || open());
+```
+
 ## Panic safety
 
 Beyond the warnings, the SDK wraps every callback that crosses the

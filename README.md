@@ -1,4 +1,4 @@
-[![CI](https://github.com/NullSablex/rust-samp/actions/workflows/rust.yml/badge.svg)](https://github.com/NullSablex/rust-samp/actions/workflows/rust.yml)
+[![CI](https://github.com/NullSablex/rust-samp/actions/workflows/ci.yml/badge.svg)](https://github.com/NullSablex/rust-samp/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/NullSablex/rust-samp?label=release&logo=github)](https://github.com/NullSablex/rust-samp/releases)
 [![rust-samp](https://img.shields.io/crates/v/rust-samp?label=rust-samp&logo=rust)](https://crates.io/crates/rust-samp)
 [![rust-samp-sdk](https://img.shields.io/crates/v/rust-samp-sdk?label=rust-samp-sdk&logo=rust)](https://crates.io/crates/rust-samp-sdk)
@@ -19,8 +19,14 @@ first-class Open Multiplayer component, with no extra configuration.
 
 As a component it can also talk to the Open Multiplayer server directly —
 player and vehicle events delivered by the server itself, entities created and
-read, players found by id — instead of going through Pawn. See
-[Talking to the Server Directly](docs/omp-interfaces.md).
+read, players found by id — instead of going through Pawn, on every server from
+open.mp 1.5.8 to 1.6.7. See [Talking to the Server Directly](docs/omp-interfaces.md).
+
+For plugins that do I/O — databases, mail, HTTP — it carries what each of them
+used to write by hand: bounded worker pools and serial lanes, timers, callbacks
+captured in a native and called back in the right script, integer handles for
+Pawn, configuration files, and a check that names any native holding the server
+thread too long. See [Background Work](docs/threads.md).
 
 > Fork of [samp-rs](https://github.com/Pycckue-Bnepeg/samp-rs) by
 > [ZOTTCE](https://github.com/ZOTTCE). Modernized for Rust edition 2024 and
@@ -149,7 +155,8 @@ Full user docs under [`docs/`](docs/) (Zensical). Starting points:
 - [First plugin](docs/first-plugin.md) and [Plugin anatomy](docs/plugin-anatomy.md).
 - [Native Open Multiplayer support](docs/omp-native.md) and
   [talking to the server directly](docs/omp-interfaces.md).
-- [Logging](docs/logging.md) and [VM Debugging](docs/vm-debugging.md).
+- [Background work](docs/threads.md) and [plugin configuration](docs/config.md).
+- [Logging](docs/logging.md), [Diagnostics](docs/diagnostics.md) and [VM Debugging](docs/vm-debugging.md).
 - [API reference](docs/api-reference.md) and [Migration guide](docs/migration.md).
 
 ## License

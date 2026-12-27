@@ -107,12 +107,11 @@ cargo xwin build --release --xwin-arch x86 --target i686-pc-windows-msvc
 cargo build --release --target i686-pc-windows-gnu --features samp-only
 ```
 
-### Helper scripts
+### Both platforms in one command
 
-The repository ships with `scripts/build-linux.sh` and
-`scripts/build-windows.sh` that produce both `.so` and `.dll` in a single
-invocation. Read the scripts before running them — they pin
-`cargo-xwin` flags and emit artefacts under `dist/`.
+Inside this repository, `cargo xtask dist -p <example>` builds the `.so` and
+the `.dll` and copies both into `dist/` — see
+[Building for both platforms](build-scripts.md).
 
 ## Common errors
 

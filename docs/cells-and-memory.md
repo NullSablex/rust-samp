@@ -212,6 +212,21 @@ buffer.write_str("text for Pawn")?;
 A `?` propagates `AmxError::General` when the encoded string is too
 long to fit alongside the terminator.
 
+When a too-small buffer should get as much as fits instead of nothing,
+`write_str_truncated` writes the longest prefix of whole characters
+that fits with the terminator, and returns whether it cut anything:
+
+```rust
+let truncated = buffer.write_str_truncated(size, &long_text)?;
+if truncated {
+    log::warn!("result truncated to {} cells", size);
+}
+```
+
+It still fails on a zero-sized buffer, where not even the terminator
+fits. Do not truncate escaped text that will be parsed again — cutting
+an SQL string after a backslash leaves it escaping the closing quote.
+
 ## `Allocator`
 
 `Allocator` is the RAII heap allocator obtained via `amx.allocator()`.

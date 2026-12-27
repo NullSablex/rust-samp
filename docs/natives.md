@@ -602,6 +602,74 @@ for finding in samp::pawn_include::compare_file("include/my_plugin.inc")? {
 commented-out ones, and handles declarations spread over several lines — and
 `compare_declarations` compares two parsed lists without a server behind either.
 
+## Handles for objects Pawn holds
+
+A script cannot hold a Rust value, so a plugin gives it a number — a
+connection, a statement, a JSON node — and keeps the value in a map.
+`samp::handles::HandleMap<T>` is that map, without the two bugs every
+hand-written one shares:
+
+- Handles start at 1, so `0` stays free to mean "invalid" in Pawn.
+- A freed handle is not reused right away: ids keep counting up, and only after
+  `i32::MAX` do they start again from 1, skipping those still in use. A script
+  holding a stale handle gets "not found", not somebody else's object.
+- `insert_for(amx.ident(), value)` records the script that created the value,
+  and `remove_owned_by` collects what it left behind when it unloads:
+
+```rust
+use samp::handles::HandleMap;
+
+struct Plugin {
+    connections: HandleMap<Connection>,
+}
+
+impl SampPlugin for Plugin {
+    fn on_amx_unload(&mut self, amx: &Amx) {
+        for (_handle, conn) in self.connections.remove_owned_by(amx.ident()) {
+            drop(conn); // close it
+        }
+    }
+}
+```
+
+`HandleMap::with_limit(n)` caps how many values the map holds at once, so a
+script leaking handles in a loop hits a wall instead of exhausting memory;
+`insert` returns `None` at the cap.
+
+## Writing to a script variable later
+
+Some natives bind a script variable now and write to it later — an ORM that
+fills `gPlayerName` when a query comes back. The address a native receives is
+only safe to keep if it is a **global**: a local is gone when the function
+returns, and writing to it later corrupts whatever took its place.
+`samp::amx::GlobalVar` checks that:
+
+```rust
+use samp::amx::GlobalVar;
+
+#[native(name = "MyPlugin_BindScore")]
+fn bind(&mut self, amx: &Amx, score: Ref<i32>) -> AmxResult<bool> {
+    // Refused unless all `cells` lie in the script's static data.
+    self.score = Some(GlobalVar::new(amx, score.address(), 1)?);
+    Ok(true)
+}
+
+// Later, on the main thread:
+if let Some(var) = &self.score {
+    var.write_int(42)?;
+}
+```
+
+Reads and writes are bounds-checked against the variable, and fail once its
+script is unloaded. `read_int`/`write_int`, `read_float`/`write_float`,
+`read_string`/`write_str`, and `with(|buffer| ...)` for anything else.
+
+## Callbacks
+
+A native that does its work in the background usually takes a callback to call
+with the result. `samp::callback::Callback` captures it — see
+[Background Work](threads.md#callbacks-captured-in-natives).
+
 ## Panic safety
 
 The generated wrapper invokes the native body inside

@@ -31,6 +31,34 @@ It returns what the public returned, or `AmxError::NotFound` when the script
 declares no such public. That error is worth handling rather than discarding:
 it usually means the script and the plugin disagree about the callback name.
 
+### Arguments known only at runtime
+
+A tuple fixes the arguments at compile time. When they come from somewhere
+else — a callback format read in a native — pass a slice of
+`samp::call::Arg` (`Int`, `Float`, `Str`, `Array`) instead:
+
+```rust
+use samp::call::Arg;
+
+let args = vec![Arg::Int(playerid), Arg::Str(name), Arg::Float(1.5)];
+amx.call_public("OnLoaded", args.as_slice())?;
+```
+
+### Calling every script, or the first that has it
+
+`call_public` targets one script. Two helpers look across all of them:
+
+```rust
+// Every loaded script that defines it (gamemode and filterscripts), in load
+// order; returns how many ran it. A failing call does not stop the others.
+let ran = samp::amx::broadcast("OnDatabaseReady", (conn_id,));
+
+// Only the first that defines it: for a result that must be handled once.
+if samp::amx::call_first("OnResult", (7,)).is_none() {
+    // Nobody declared it.
+}
+```
+
 ## `exec_public!` — the macro
 
 Pawn `public` functions can be called from the plugin. The

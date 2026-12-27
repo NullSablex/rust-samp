@@ -381,10 +381,42 @@ pattern: a `sync_channel` between the logger lock and a dedicated drainer
 thread) lives in [`examples/sink-demo/`](https://github.com/NullSablex/rust-samp/tree/master/examples/sink-demo).
 The DSN is read from an environment variable, never hardcoded.
 
+## Bursts: logging once a second
+
+An event that causes one log line usually causes thousands under load — a
+queue fills, every refused job says so, and the console scrolls faster than
+anyone can read. `samp::warn_throttled!` and `samp::error_throttled!` let one
+line through per second from each call site, and the next line that passes
+says how many were held back:
+
+```rust
+samp::warn_throttled!("query refused on connection {conn_id}: queue full");
+// query refused on connection 1: queue full (2999 more since the last report)
+```
+
+For a custom period, or a plugin with its own logger, `samp::throttle::Throttle`
+is the counter on its own:
+
+```rust
+use samp::throttle::Throttle;
+use std::time::Duration;
+
+static REFUSED: Throttle = Throttle::new(Duration::from_secs(5));
+
+if let Some(suppressed) = REFUSED.check() {
+    my_logger.warn(&format!("refused ({suppressed} more since the last report)"));
+}
+```
+
 ## Flushing
 
-`samp::logger::flush()` flushes the active log file directly through the
-live logger. Going through `log::logger().flush()` does **not** guarantee
+The log file is written by a background thread: lines go through a bounded
+queue and are written in batches, so a slow disk or a burst of logging never
+blocks the server thread. The queue waits for room rather than dropping lines.
+The SDK stops the writer at unload, after the worker pools.
+
+`samp::logger::flush()` waits until everything logged so far is on disk,
+flushing the active log file directly through the live logger. Going through `log::logger().flush()` does **not** guarantee
 a sync of the SDK's own file handle; this does. It is a safe no-op when no
 logger has been installed — meant for panic hooks and custom shutdown
 paths:

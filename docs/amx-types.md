@@ -115,8 +115,12 @@ amx.register(&natives)?;
 | `get_ref::<T>(address) -> AmxResult<Ref<T>>` | Build a `Ref<T>` from a raw AMX cell address.                   |
 | `register(natives) -> AmxResult<()>`         | Register a native table via `amx_Register`.                     |
 | `allocator() -> Allocator<'_>`               | RAII heap allocator (`allot`, `allot_buffer`, `allot_array`, `allot_string`). |
-| `strlen(ptr) -> AmxResult<usize>`            | Length of an AMX string at the given physical pointer.          |
-| `flags() -> AmxResult<AmxFlags>`             | Flags of the loaded `.amx` (debug, JIT, etc.).                  |
+| `call_public(name, args) -> AmxResult<i32>`  | Call a `public` with a tuple or a slice of `call::Arg`.         |
+| `call_public_at(idx, args) -> AmxResult<i32>`| Same, by an index already resolved with `find_public`.          |
+| `global(address, cells) -> AmxResult<Buffer>`| Cells of a global variable; refused outside the static data.    |
+| `flags() -> AmxResult<AmxFlags>`             | Flags in the `.amx` file header (`RELOC` is never set there).   |
+| `vm_flags() -> AmxResult<AmxFlags>`          | Flags of the running VM, including those the loader sets.       |
+| `strlen(ptr)` *(deprecated)*                 | Reads an unchecked pointer; use `AmxString::len`.               |
 | `amx() -> Option<NonNull<AMX>>`              | Raw `*mut AMX` (non-null).                                      |
 | `header() -> Option<NonNull<AMX_HEADER>>`    | Pointer to the `AMX_HEADER` of the loaded `.amx`.               |
 

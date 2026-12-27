@@ -10,8 +10,15 @@ it. So a plugin that talks to the network or to a disk has two rules:
    cell reads — those are not synchronized and the server is not expecting a
    second caller.
 
-`samp::mainthread` is the return path that satisfies both: do the slow work on
-your own thread, then post a closure back.
+The SDK covers both directions:
+
+| | |
+| --- | --- |
+| `samp::worker` | The way out: bounded thread pools, and serial lanes per key. |
+| `samp::mainthread` | The way back: a closure posted from any thread, run on the main thread. |
+| `samp::timer` | Later, on the main thread: delayed and repeating jobs. |
+| `samp::callback` | The Pawn callback a native was handed, carried to the reply. |
+| `samp::stall` | Finds what holds the main thread too long. |
 
 ## The pattern
 
@@ -22,22 +29,21 @@ use samp::{exec_public, native};
 #[native(name = "MyPlugin_Fetch")]
 fn fetch(&mut self, amx: &Amx, url: &AmxString) -> AmxResult<bool> {
     // An ident is just an address wrapper, so it crosses threads.
-    // `&Amx` does not, which is why the job looks it up again on arrival.
+    // `&Amx` does not, which is why the reply looks it up again on arrival.
     let ident = amx.ident();
     let url = url.to_string();
 
-    std::thread::spawn(move || {
-        let body = do_the_slow_request(&url);       // off the main thread
-
-        samp::mainthread::post(move || {           // back on the main thread
+    let queued = self.pool.submit(
+        move || do_the_slow_request(&url),          // on a pool thread
+        move |body| {                               // back on the main thread
             let Some(amx) = samp::amx::get(ident) else {
-                return;                            // script unloaded meanwhile
+                return;                             // script unloaded meanwhile
             };
             let _ = exec_public!(amx, "OnFetchDone", &body => string);
-        });
-    });
+        },
+    );
 
-    Ok(true)                                        // returns immediately
+    Ok(queued.is_ok())                              // returns immediately
 }
 ```
 
@@ -47,6 +53,133 @@ is the same shape every threaded SA-MP plugin uses.
 `samp::amx::get` returning `None` is not an edge case to ignore: a script can be
 unloaded while the work is in flight. Handling it here is what keeps the job
 from reaching a dead VM.
+
+## Worker pools
+
+`samp::worker::Pool` is a fixed set of threads serving one bounded queue:
+
+```rust
+use samp::worker::Pool;
+
+let pool = Pool::builder("mail")
+    .threads(4)            // default: available parallelism, at most 4
+    .queue_limit(1024)     // default 1024; a full queue refuses
+    .stack_size(256 * 1024) // default 1 MiB per thread
+    .build()?;
+```
+
+`submit(work, reply)` runs `work` on a pool thread and `reply` with its result
+on the main thread; `execute(job)` runs a job with nothing to deliver. What a
+hand-rolled pool usually gets wrong, and this one does not:
+
+- **The queue is bounded.** A full queue refuses the job with
+  `SubmitError::Full` instead of growing without limit or spawning another
+  thread — each thread reserves its stack in a 32-bit address space. Tell the
+  script right away when that happens, instead of never.
+- **A panicking job is contained.** It is logged and counted
+  (`Pool::panicked`); the thread lives on, and its reply does not run.
+- **Threads end before the plugin is unloaded.** The server unmaps the plugin's
+  code at unload, and a thread still running it crashes the process. Every pool
+  registers itself, and the SDK shuts them all down right after `on_unload`,
+  giving them `worker::UNLOAD_GRACE` (5 s) to finish.
+
+`.ordered(true)` delivers replies in submission order, holding a fast reply
+back until every earlier one is delivered. The jobs themselves still run side
+by side; for jobs that must *run* one at a time, see the lanes below.
+
+`pending()` counts jobs accepted and not finished, reply included — zero means
+the pool has nothing left to say. `close()` stops a pool accepting work without
+waiting for anything: the queued jobs still run and deliver, then the threads
+end on their own. `shutdown(grace)` waits up to `grace` for the queue to drain,
+then drops what is left; it blocks, so it belongs at unload, not in a native.
+
+## Serial lanes
+
+A database plugin wants statements on one connection to run in order, and
+statements on different connections not to wait for each other. A
+single-threaded pool per connection gets the order but costs a thread per
+connection. `samp::worker::Lanes<K>` runs serial lanes over one pool:
+
+```rust
+use samp::worker::{Lanes, Pool};
+
+let lanes = Lanes::new(Pool::builder("db").threads(8).build()?);
+
+lanes.submit(conn_id, move || run(&sql), move |rows| deliver(rows))?;
+// The connection is closed: queued statements still run, then the lane is forgotten.
+lanes.close(&conn_id);
+```
+
+- Jobs with the same key run **one at a time, in submission order**; their
+  replies reach the main thread in the same order.
+- Jobs with different keys run in parallel on the pool's threads.
+- A busy lane gives its thread back after every job, so one flooded key cannot
+  starve the others.
+- Each lane queues up to 1024 jobs (`Lanes::with_lane_limit` changes it); a full
+  or closed lane refuses with `SubmitError`.
+- `pending(&key)`, `pending_total()` and `lanes()` report the backlog.
+
+## Callbacks captured in natives
+
+Most background natives take a callback the script wants called with the
+result: `MyPlugin_Query(query[], callback[], format[], {Float,_}:...)`.
+`samp::callback::Callback` captures the name, the format and the variadic
+arguments in the native, rides along with the work, and calls the public in
+the script that made the call:
+
+```rust
+use samp::callback::Callback;
+
+#[native(name = "MyPlugin_Query", raw)]
+fn query(&mut self, amx: &Amx, mut args: samp::args::Args) -> AmxResult<bool> {
+    let sql = args.next_arg::<AmxString>().ok_or(AmxError::Params)?.to_string();
+    let mut callback = Callback::capture(amx, &mut args)?;
+    let queued = self.pool.submit(
+        move || run(&sql),
+        move |rows: i32| {
+            callback.prepend(samp::call::Arg::Int(rows)); // the result goes first
+            let _ = callback.invoke();
+        },
+    );
+    Ok(queued.is_ok())
+}
+```
+
+- `invoke` returns `None` when there is nothing to call: an empty name (the
+  Pawn way of saying "no callback"), or the script was unloaded meanwhile — a
+  gamemode restart never delivers an old reply to the new script.
+- Otherwise it returns what the call returned. An `Err` there is a runtime error
+  inside the public (a stack overflow, an index out of bounds): the plugin is
+  the caller, so the plugin is the one that should log it.
+- `capture` is strict: a format letter other than `d`, `i`, `f`, `s`, or a
+  missing argument, is `AmxError::Params`. `Callback::capture_lenient` skips the
+  unknown letter and reads a missing argument as `0` or `""`, reporting both in
+  `FormatIssues` — what plugins that predate this SDK did, and what their
+  scripts rely on.
+
+## Timers
+
+`samp::timer` runs work later, on the main thread, without a thread sleeping
+for it:
+
+```rust
+use std::time::Duration;
+
+let sweep = samp::timer::every(Duration::from_secs(60), || {
+    // ... drop expired entries ...
+});
+samp::timer::after(Duration::from_secs(5), || {
+    // ... retry ...
+});
+samp::timer::cancel(sweep);
+```
+
+Timers fire from the tick, like posted jobs, so they need
+`samp::plugin::enable_tick()`, and their resolution is the tick's. They can be
+scheduled and cancelled from any thread — which is how a worker schedules its
+own retry. A late tick runs a repeating timer once, not once per missed
+interval. A panicking timer is logged and a repeating one keeps running.
+Pending timers are dropped at unload.
 
 ## Reaching the plugin's state
 
@@ -147,11 +280,29 @@ never interrupted, and at least one runs per drain, so the queue always moves.
 - **`log::*` is safe from any thread.** The line reaches the server's log on the
   main thread, the way a job does — see
   [Logging](logging.md#logs-from-other-threads-reach-the-server-on-the-main-thread).
+## Finding what stalls the server
+
+Everything above exists to keep the main thread free, and it is still easy to
+block it by accident — a connect that waits for a host that does not answer, a
+lock held by a worker, a synchronous query. `samp::stall` makes the wait
+visible:
+
+```rust
+fn on_load(&mut self) {
+    samp::stall::warn_slow_natives(Some(std::time::Duration::from_millis(250)));
+}
+```
+
+Every `#[native]` that holds the thread longer is logged by name, with its
+time. It is off by default and costs one atomic load per call when off.
+`samp::stall::watch(label, limit, || ...)` does the same for any block of
+main-thread code. See [Diagnostics](diagnostics.md#slow-natives).
+
 ## What this is not
 
-It is not an async runtime. There is no executor, no `await`, no timer wheel —
-just a queue that crosses the thread boundary. Pair it with whatever you already
-use (`std::thread`, a thread pool, a Tokio runtime living inside the plugin) and
+It is not an async runtime. There is no executor and no `await` — pools,
+lanes, timers, and a queue that crosses the thread boundary. Pair them with
+whatever you already use (a Tokio runtime living inside the plugin, say) and
 use `post` only for the final hop back.
 
 It is also not a way to share the plugin. `with_instance` lends it for the length

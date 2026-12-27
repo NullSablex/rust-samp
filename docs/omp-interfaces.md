@@ -19,6 +19,20 @@ react without a script in the middle; keep `#[event]` when it must also run on
 SA-MP, or when it needs to suppress a callback the gamemode would otherwise
 receive.
 
+## Supported servers
+
+The wrappers are generated from the open.mp **1.6.7** SDK and work on every
+server from **1.5.8** on. The SDK reads the running server's version at load
+(`samp::omp::server_version::get()`, or `at_least(1, 6, 7)`):
+
+- A method newer than the running server answers with its neutral value —
+  `0`, `false`, null — instead of reading past the end of the vtable.
+- A method whose slot moved between releases (on MSVC, a new overload shifts
+  its neighbours) is called at the slot of the running release.
+
+`cargo xtask check-abi --generated --release 1.5.8` proves the oldest release
+against its official binaries, as plain `check-abi --generated` does the newest.
+
 ## Player events
 
 `ICore` hands out the player pool, the pool hands out a dispatcher per event

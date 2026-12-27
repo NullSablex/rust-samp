@@ -160,6 +160,73 @@ Types supported by `get_as` / `set_as` / `iter_as`: `i8`, `u8`, `i16`,
 > converts individual cells of a buffer. They live in different layers
 > intentionally — `CellConvert` does not need an `&Amx`.
 
+## v3.7.0 → v3.8.0
+
+Release v3.8.0 ships `rust-samp` 3.7.0, `rust-samp-sdk` 3.7.0 and
+`rust-samp-codegen` 1.7.0. Most of it is new API; what may need attention:
+
+### Update the three crates together
+
+`rust-samp` 3.7.0 requires `rust-samp-sdk` 3.7.0 and `rust-samp-codegen`
+1.7.0, and the code `#[native]` 1.7.0 generates calls `samp::stall`, which
+only `rust-samp` 3.7.0 has. A plain `cargo update` moves all three together.
+Pinning `rust-samp = "=3.6.0"` and then updating only `rust-samp-codegen`
+(`cargo update -p rust-samp-codegen`) fails to compile with
+``cannot find `stall` in `samp` ``; update `rust-samp` as well.
+
+### Deprecated constructors
+
+`Args::new`, `Buffer::new` and `UnsizedBuffer::from_raw_parts` are safe
+functions that trust an unchecked pointer or length. They still work, with a
+warning, and go away in the next major. Their replacements are `unsafe`, with
+the contract written down:
+
+**Before:**
+
+```rust
+let args = Args::new(&amx, params);
+```
+
+**Now:**
+
+```rust
+// SAFETY: `params` is the parameter block the VM passed to this native.
+let args = unsafe { Args::from_raw(&amx, params) };
+```
+
+Likewise `Buffer::from_parts` and `UnsizedBuffer::from_parts`. Code that only
+uses `#[native]` is not affected: the macro already emits the new forms.
+
+`Amx::strlen` is deprecated too: it reads a raw pointer nothing checked. Use
+`AmxString::len`.
+
+### `Amx::flags` reads the file header
+
+It always did — `amx_Flags` reads the `.amx` header, where `RELOC` is never
+set. The new `Amx::vm_flags` reads the running VM's flags, including those the
+loader sets. Code that tested `flags()` for `RELOC` wants `vm_flags()`.
+
+### What behaves differently, with no code change
+
+- The log file is written by a background thread. `samp::logger::flush()`
+  waits until everything logged so far is on disk; call it before reading the
+  file back in a test.
+- `samp::amx::get` returns a reference that stays valid while scripts load and
+  unload (each entry is boxed and kept): eight bytes per script load, for the
+  life of the process.
+- On an open.mp server older than 1.6.7, a wrapper for a method the server
+  does not have returns its neutral value (`0`, `false`, null) instead of
+  calling past the vtable.
+
+### Replacing hand-written plumbing
+
+Plugins that kept their own thread pool, handle counter or callback capture can
+move to `samp::worker`, `samp::handles` and `samp::callback` — see
+[Background Work](threads.md) and [Natives](natives.md#handles-for-objects-pawn-holds).
+The SDK pieces fix what the hand-written versions usually got wrong: unbounded
+queues, threads outliving the unloaded plugin, handles reused while a script
+still holds them, and replies delivered to a restarted gamemode.
+
 ## v3.6.0 → v3.7.0
 
 Release v3.7.0 ships `rust-samp` 3.6.0, `rust-samp-sdk` 3.6.0 and

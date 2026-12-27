@@ -97,8 +97,11 @@ pub trait AmxExt {
 | `push(value) -> AmxResult<()>`               | Push a value onto the VM stack (reverse argument order).               |
 | `get_ref::<T>(addr) -> AmxResult<Ref<T>>`    | Build a `Ref<T>` from an AMX address.                                  |
 | `allocator() -> Allocator<'_>`               | RAII heap allocator.                                                   |
-| `strlen(ptr) -> AmxResult<usize>`            | Length of an AMX string at the given pointer.                          |
-| `flags() -> AmxResult<AmxFlags>`             | Flags of the loaded `.amx`.                                            |
+| `call_public(name, args)` / `call_public_at(idx, args)` | Call a `public` with a tuple or `&[call::Arg]`. See [exec-public](exec-public.md). |
+| `global(address, cells) -> AmxResult<Buffer>`| Cells of a global variable, bounds-checked against the static data.    |
+| `flags() -> AmxResult<AmxFlags>`             | Flags in the `.amx` file header.                                       |
+| `vm_flags() -> AmxResult<AmxFlags>`          | Flags of the running VM, including those set by the loader.            |
+| `strlen(ptr)` *(deprecated)*                 | Unchecked pointer read; use `AmxString::len`.                          |
 | `amx()` / `header()`                         | Raw `*mut AMX` / `*mut AMX_HEADER` (via `NonNull`).                    |
 | `cip()` / `frame()` / `stack()` / `heap()` / `stp()` / `pri()` / `alt()` | VM register reads (`Option`, `None` if null). See [VM Debugging](vm-debugging.md). |
 | `read_cell(addr)` / `write_cell(addr, v)`    | Bounds-checked data-segment cell access (debug-hook safe).            |
@@ -154,6 +157,7 @@ Implements `Deref<Target = [i32]>` and `DerefMut`.
 | `set_as::<T>(i, v) -> bool`  | Write `v` into cell `i`; `false` when out of bounds.               |
 | `iter_as::<T>()`             | Iterator producing `T` values from every cell.                     |
 | `write_str(s) -> AmxResult<()>` | Encode `s` into the buffer (one byte per cell + terminator).    |
+| `write_str_truncated(s) -> AmxResult<bool>` | As much of `s` as fits, cut at a character; `true` if cut. |
 
 ### `UnsizedBuffer<'amx>`
 
@@ -161,16 +165,19 @@ Implements `Deref<Target = [i32]>` and `DerefMut`.
 | ------------------------------- | -------------------------------------------------------------- |
 | `into_sized_buffer(len)`        | Convert into `Buffer<'amx>` (clamped to the VM data segment and 1 MiB). |
 | `write_str(max_len, s)`         | `into_sized_buffer(max_len)` + `write_str(s)` in one call.     |
+| `write_str_truncated(max_len, s)` | Sized + `write_str_truncated` in one call. |
 
 ### `Args<'a>`
 
 | Method                          | Purpose                                                        |
 | ------------------------------- | -------------------------------------------------------------- |
-| `new(amx, params) -> Args`      | Build from the raw native parameter pointer.                   |
+| `unsafe from_raw(amx, params)`  | Build from the raw native parameter pointer (`new` is deprecated). |
 | `next_arg::<T>() -> Option<T>`  | Advance and parse the next argument.                           |
 | `get::<T>(offset) -> Option<T>` | Parse by position.                                             |
 | `count() -> usize`              | Number of arguments declared by the caller.                    |
 | `reset()`                       | Move the cursor back to position 0.                            |
+| `seek(offset)`                  | Move the cursor to argument `offset`.                          |
+| `next_format(format) -> AmxResult<Vec<Arg>>` | Read the variadic arguments a `d`/`i`/`f`/`s` format describes. |
 
 ## Enums
 
@@ -293,7 +300,7 @@ exec_public!(amx, "PublicName", &vec => array);     // Rust slice
 | Path                | Contents                                                                |
 | ------------------- | ----------------------------------------------------------------------- |
 | *(crate root)*      | `samp::version()` — `rust-samp` crate version (`&'static str`).         |
-| `samp::amx`         | `Amx`, `AmxExt`, `AmxIdent`, `get(ident)`, `add(ptr)`, `loaded()`, `count()`. |
+| `samp::amx`         | `Amx`, `AmxExt`, `AmxIdent`, `GlobalVar`, `get(ident)`, `add(ptr)`, `loaded()`, `count()`, `broadcast`, `call_first`. |
 | `samp::plugin`      | `SampPlugin`, `TickContext`, `TickSource`, `TickConfig`, `enable_tick`, `enable_tick_with`, `enable_debug_hook`, `disable_debug_hook`, `logger`, `with_instance`, `is_borrowed`, `omp_core` *, `omp_query_component` *, `omp_query` *. |
 | `samp::debug` ***   | `AmxDbg` (`from_amx`, `parse`, `lookup_line`, `lookup_file`, `lookup_function`, `function_address`, `line_to_address`, `symbols_in_scope`, `tag_name`), `DbgSymbol`, `Ident`, `VClass`, `OpcodeMap`, `operand_cells`, `OP_NUM_OPCODES`, `OP_PARAMS`; submodules `opcode` (opcode numbers, `STK_MARGIN`) and `stack` (`walk`, `MAX_DEPTH`). |
 | `samp::cell`        | `AmxCell`, `CellConvert`, `AmxPrimitive`, `AmxString`, `Ref`, `Buffer`, `UnsizedBuffer`. |
@@ -302,6 +309,14 @@ exec_public!(amx, "PublicName", &vec => array);     // Rust slice
 | `samp::consts`      | `Supports`, `AmxFlags`, `AmxExecIdx`, `ServerData`.                     |
 | `samp::encoding` ** | `set_default_encoding`, `current`, `WINDOWS_1251`, `WINDOWS_1252`.      |
 | `samp::mainthread`  | `post`, `post_with`, `post_with_amx` — work handed back to the main thread. |
+| `samp::worker`      | `Pool` (`builder`, `submit`, `execute`, `pending`, `close`, `shutdown`), `Lanes` (serial lanes per key), `SubmitError`, `shutdown_all`, `UNLOAD_GRACE` ([guide](threads.md#worker-pools)). |
+| `samp::timer`       | `after`, `every`, `cancel`, `pending`, `TimerId` ([guide](threads.md#timers)). |
+| `samp::callback`    | `Callback` (`capture`, `capture_lenient`, `new`, `in_script`, `prepend`, `push`, `invoke`), `FormatIssues`. |
+| `samp::handles`     | `HandleMap` — integer handles for values Pawn holds ([guide](natives.md#handles-for-objects-pawn-holds)). |
+| `samp::config`      | `Config`, `ConfigError` — dotenv-style configuration files ([guide](config.md)). |
+| `samp::stall`       | `warn_slow_natives`, `slow_native_threshold`, `watch` ([guide](diagnostics.md#slow-natives)). |
+| `samp::throttle`    | `Throttle`; macros `warn_throttled!`, `error_throttled!` at the crate root ([guide](logging.md#bursts-logging-once-a-second)). |
+| `samp::call`        | `Arg` and the tuple/slice argument lists of `Amx::call_public`. |
 | `samp::pawn_include`| Generating and checking the Pawn include: `render`, `Template`, `compare_file`, `parse`, `registered`. |
 | `samp::omp` *       | Re-exports of `samp_sdk::omp`: component types, `Component<I>`, `StringView::of`, and the generated interface wrappers ([guide](omp-interfaces.md)). |
 | `samp::raw`         | Raw FFI types (`AMX`, `AMX_HEADER`, `AMX_NATIVE_INFO`) and function aliases. |
