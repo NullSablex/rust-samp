@@ -4,6 +4,16 @@ Current release only. Previous releases are split per major line under
 [`changelog/`](changelog/) — see [`changelog/index.md`](changelog/index.md)
 for the full directory.
 
+## [v3.8.1] — 2026/12/28
+
+### `rust-samp-sdk` (lib `samp_sdk`) — 3.7.1
+
+#### Fixed
+
+- `NativeParam::string` did not compile where `c_char` is unsigned (aarch64):
+  the pointer is now cast to the field's type. i686, the target SA-MP and
+  open.mp run on, was not affected.
+
 ## [v3.8.0] — 2026/12/27
 
 What every I/O plugin wrote by hand, now in the SDK — worker pools and serial

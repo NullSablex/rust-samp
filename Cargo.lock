@@ -1661,7 +1661,7 @@ dependencies = [
 
 [[package]]
 name = "rust-samp-sdk"
-version = "3.7.0"
+version = "3.7.1"
 dependencies = [
  "amx-testvm",
  "bitflags 2.13.2",
