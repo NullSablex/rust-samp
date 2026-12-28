@@ -4,6 +4,240 @@ Current release only. Previous releases are split per major line under
 [`changelog/`](changelog/) — see [`changelog/index.md`](changelog/index.md)
 for the full directory.
 
+## [v3.8.0] — 2026/12/27
+
+What every I/O plugin wrote by hand, now in the SDK — worker pools and serial
+lanes, timers, captured callbacks, handle maps, script variable bindings,
+configuration files — plus open.mp 1.6.7 with 1.5.8 still supported, and the
+server's Pawn component reachable from Rust. It was proven by migrating
+`mysql_samp` onto it and running every native on SA-MP and open.mp, Linux and
+Windows, and by a new open.mp example driven by a real SA-MP client.
+
+**Fixes to note first:**
+
+- `samp::amx::get` could return a reference into the script list that a public
+  loading another script reallocated — a dangling reference.
+- The runtime handed out two overlapping `&mut` to its state; both undefined
+  behaviour, now impossible by construction.
+- `Args::new`, `Buffer::new` and `UnsizedBuffer::from_raw_parts` were safe
+  functions trusting an unchecked pointer; they are deprecated for `unsafe`
+  replacements.
+- The log file was written with one unbuffered `write()` per line on the server
+  thread; a slow disk froze the server.
+
+**Before upgrading:**
+
+- **Update the three crates together.** `rust-samp` 3.7.0 requires
+  `rust-samp-sdk` 3.7.0 and `rust-samp-codegen` 1.7.0, and the code `#[native]`
+  1.7.0 generates calls `samp::stall`, which exists only in `rust-samp` 3.7.0.
+  A plain `cargo update` moves all three. A plugin that pins
+  `rust-samp = "=3.6.0"` and updates only the code generator
+  (`cargo update -p rust-samp-codegen`) stops compiling with
+  ``cannot find `stall` in `samp` `` — update `rust-samp` too.
+- **Deprecation warnings** appear for `Args::new`, `Buffer::new`,
+  `UnsizedBuffer::from_raw_parts` and `Amx::strlen`. Nothing breaks; the
+  replacements are in the [migration guide](docs/migration.md#v370-v380).
+  Code that only uses `#[native]` sees none of them.
+- **`Amx::flags` reads the `.amx` file header**, where `RELOC` is never set —
+  as it always did, now documented. Code testing it for `RELOC` wants the new
+  `Amx::vm_flags`.
+- **The log file is written by a background thread.** A test or tool that
+  reads the file back right after logging calls `samp::logger::flush()` first.
+- **On open.mp older than 1.6.7**, a wrapper for a method the server lacks
+  returns its neutral value (`0`, `false`, null). Supported servers: 1.5.8 to
+  1.6.7.
+
+The per-crate sections come first, then the ones belonging to the repository.
+
+### `rust-samp` (lib `samp`) — 3.7.0
+
+#### Added
+
+- **`samp::worker`.** `Pool`: a bounded thread pool whose full queue refuses
+  instead of growing, whose panicking jobs are contained and counted, and whose
+  replies reach the main thread — optionally in submission order. Every pool is
+  shut down at unload, before the plugin's code is unmapped. `Pool::close`
+  retires one without blocking. `Lanes<K>`: serial lanes over one pool — jobs
+  with the same key run one at a time in order, different keys in parallel,
+  without a thread per key; a busy lane yields its thread after each job.
+- **`samp::timer`**: `after`, `every` and `cancel`, fired from the tick and
+  schedulable from any thread. A late tick runs a repeating timer once.
+- **`samp::callback::Callback`**: the callback a native was handed — name,
+  format, variadic arguments, calling script — carried to the reply and called
+  in that script only; a gamemode restart never receives an old reply.
+  `capture_lenient` forgives unknown format letters and missing arguments and
+  reports them in `FormatIssues`, as plugins predating the SDK did.
+- **`samp::handles::HandleMap`**: handles from 1, not reused right after being
+  freed, a wrap-around that skips live handles, and per-script cleanup.
+- **`samp::amx::GlobalVar`**: binds a script's global variable, refusing a
+  local, and re-checks script and bounds on every access.
+  `samp::amx::broadcast` and `call_first` call a public in every script or the
+  first that defines it.
+- **`samp::config`**: dotenv-style configuration files, with `${VAR}`
+  expansion and environment overrides. Values are never logged.
+- **`samp::stall`**: `warn_slow_natives(threshold)` logs every `#[native]` that
+  holds the server thread too long, by name and time; `watch` does the same
+  for any block. Off by default, one atomic load per call.
+- **`samp::throttle`**: a `const` `Throttle` letting one event through per
+  period and counting the rest; `warn_throttled!` and `error_throttled!` at the
+  crate root.
+- `samp::omp_handler_fn!`, re-exported from the SDK.
+
+#### Fixed
+
+- The dangling reference from `samp::amx::get`: a registered script is kept as
+  a `&'static Amx` (eight bytes per script load), valid while other scripts
+  load and unload.
+- `Runtime` access goes through a closure that cannot re-enter, so two `&mut`
+  to its state can no longer be alive at once; accessors return copies
+  instead of slices into it.
+
+#### Performance
+
+- The log file is written by a background thread, in batches, through a
+  bounded queue that waits for room rather than dropping lines. `flush()`
+  waits until everything logged so far is on disk.
+
+### `rust-samp-sdk` (lib `samp_sdk`) — 3.7.0
+
+#### Added
+
+- open.mp **1.6.7** wrappers — NPC vehicle position and rotation,
+  `IPlayer::isLeavingSpectatorMode`, `IPlayerObjectData::getEditingType`, the
+  `attachToObject` overload with rotation sync
+  (`player_object_attach_to_object_synced`) — while **1.5.8** stays
+  supported: `omp::server_version` records the running server, a method newer
+  than it answers with its neutral value, and a slot that moved is called where
+  that release has it.
+- Wrappers for `ILegacyConfigComponent`, `INetwork`, `INetworkComponent` and
+  `INetworkQueryExtension`, and `IIndexedEventDispatcher` with per-RPC network
+  handlers. `extensions::query_extension` does the server's
+  `queryExtension<T>()` lookup; `player_extension` is built on it and
+  `network_query_extension` gives the server-browser rules. The network
+  handlers were checked against a real SA-MP 0.3.7
+  client on open.mp Linux and Windows.
+- Wrappers for `IPawnComponent` and `IPawnScript`: the main and side scripts,
+  each script's id, `AMX*` and state, and `CallNativeArray` to call a
+  registered native by name. `IPawnScript` became an opaque handle (its one
+  field was private), and `get_amx_from_script` returns null for a null
+  script instead of dereferencing it.
+- `omp_handler_fn!` writes a handler function once for both ABIs
+  (`extern "C"` / `thiscall`), replacing the macro each plugin copied.
+- `DEFAULT` on the hand-written player and vehicle handler vtables, as the
+  generated ones have: a plugin writes only the events it handles.
+- `Span::as_slice` reads a span the server returns; empty for a null one.
+- `NativeParam::int`, `float`, `bool`, `string`, `int_array` and
+  `float_array` build `CallNativeArray` arguments; `pawn_script_for_amx`
+  finds the script running an `AMX*` (what the ungenerated
+  `getScript(AMX*)` gives).
+- The player, vehicle and `create_*` wrappers that carried hand-typed slots
+  are generated, so `check-abi` proves them on every supported release. Names
+  and signatures are unchanged.
+- `call::Arg`, an owned, `Send` argument list for `call_public`;
+  `Args::next_format` reads by-reference variadic arguments by a format;
+  `Amx::call_public_at`; `Amx::global`; `Amx::vm_flags`; `Args::seek`.
+- `Buffer::write_str_truncated` and `UnsizedBuffer::write_str_truncated`
+  write the longest whole-character prefix that fits.
+- `Args::from_raw`, `Buffer::from_parts`, `UnsizedBuffer::from_parts`: the
+  `unsafe` constructors, with their safety contracts.
+
+#### Fixed
+
+- `release_scope` resets the argument count when it drops pushed cells; a push
+  sequence that failed part-way left a stale count for the next `amx_Exec`.
+- `call_native` clears the AMX error first, so an earlier error is not
+  reported as the native's.
+- `OP_PARAMS` gives `switch`, `line`, `srange`, `file` and `symbol` their real
+  operand counts.
+
+#### Deprecated
+
+- `Args::new`, `Buffer::new`, `UnsizedBuffer::from_raw_parts` (removal in the
+  next major) and `Amx::strlen` — safe functions reading unchecked memory.
+
+### `rust-samp-codegen` (lib `samp_codegen`) — 1.7.0
+
+#### Changed
+
+- `#[native]` builds its arguments with the `unsafe` constructors and times
+  each call for `samp::stall`. The generated code needs `rust-samp` 3.7.0,
+  which requires this version: update the two together (see **Before
+  upgrading**).
+
+### Security
+
+- `url` 2.5.9 (RUSTSEC-2026-0592) and `serde_json` 1.0.157 (RUSTSEC-2026-0649,
+  -0650, -0659). Both reached the build only through the `advanced` and
+  `sink-demo` examples, never the published crates. The yanked `serde`
+  1.0.229 left the `xtask` and fuzz lockfiles.
+
+### Dependencies
+
+- Dependabot, before the per-area groups: Cargo (#74, #77, #80, #82, #85),
+  GitHub Actions (#73, #76, #78, #79, #84) and the MkDocs dependencies (#75,
+  #81, #83).
+- Dependabot: Cargo updates for the SDK (#90, #95, #98, #103, #104, #109,
+  #113, #118, #122, #128), `xtask` (#88, #89, #92–#94, #101, #102, #108, #112,
+  #115, #116, #121, #125), fuzz (#86), GitHub Actions (#96, #99, #106, #110,
+  #114, #119, #120, #123, #126) and Zensical (#97, #100, #107, #111, #117,
+  #127).
+- Rust pinned in `rust-toolchain.toml`, 1.101.0 (#105, #124).
+
+### Tests
+
+- `amx-testvm`, an unpublished crate compiling the Pawn abstract machine
+  open.mp embeds (vendored unchanged, zLib/libpng license): the SDK is tested against the real interpreter for argument
+  order, heap and stack balance, natives, references, by-reference variadic
+  arguments, packed strings and the bounds of `Amx::global`. Passes on Linux
+  and as an MSVC build under Wine.
+- `check-abi --release 1.5.8` proves the oldest supported server; `check-abi`
+  reads `subobject` vtables (secondary bases) on both ABIs, counts the
+  hidden return pointer of a `Span` returned by value, and skips a component
+  the server does not ship instead of failing.
+
+### CI
+
+- One path-filtered `ci.yml` runs only the checks a change affects, with a
+  single required status.
+- The Rust toolchain is pinned; a new release arrives as its own pull request
+  instead of breaking unrelated ones.
+- Issues and pull requests are labelled by type, area and path, from a
+  standard-library Python script; issue forms ask for the area.
+- `rust.yml`, `docs.yml` and `codeql.yml` became reusable workflows. CodeQL
+  also analyzes the Actions and keeps its weekly run; Scorecard no longer runs
+  on every push. Dependabot has separate entries for the SDK, `xtask`, fuzz,
+  Actions and the docs generator.
+
+### Docs
+
+- The site moved from MkDocs Material to Zensical.
+- `threads.md`: worker pools, serial lanes, captured callbacks, timers, and
+  finding what stalls the server. `natives.md`: handles and script variable
+  bindings. `exec-public.md`: runtime argument lists, `broadcast`,
+  `call_first`. `logging.md`: throttled lines, the background writer.
+  `diagnostics.md`: slow natives. `cells-and-memory.md`: truncated writes.
+  `omp-interfaces.md`: supported server versions, network, Pawn scripts,
+  `omp_handler_fn!` and handler `DEFAULT`s. New `config.md`.
+- `build-scripts.md` and `setup.md` describe `cargo xtask dist`, which
+  replaced the shell scripts.
+- `migration.md` gains a v3.7.0 → v3.8.0 section. `amx-types.md` and
+  `api-reference.md` list `call_public_at`, `global`, `vm_flags`, `Args::seek`
+  and the deprecations; `vm-debugging.md` notes that `pri`/`alt` are stale in
+  a debug hook. The README's CI badge follows `ci.yml`.
+
+### Repository
+
+- `scripts/*.sh` replaced by `cargo xtask dist`.
+- New `examples/omp-usage`: an open.mp component written only against
+  `samp::omp` — player and network handlers, a query rule, Pawn scripts.
+  `counter` and `omp-showcase` use `omp_handler_fn!` and `DEFAULT`, and
+  `counter` reads player extensions through the generated accessors instead
+  of copied UIDs.
+- `gen-omp` finds the Pawn VM headers beside the SDK (`OPENMP_AMX_INCLUDE`
+  overrides).
+- The crates no longer set `homepage`, which repeated `repository`.
+- The local `notes/` folder is no longer tracked.
+
 ## [v3.7.0] — 2026/10/06
 
 The rest of the open.mp interfaces, a Pawn include that stays in step with the

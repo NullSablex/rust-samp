@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "rust-samp"
-version = "3.6.0"
+version = "3.7.0"
 dependencies = [
  "criterion",
  "fern",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "rust-samp-codegen"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1661,7 +1661,7 @@ dependencies = [
 
 [[package]]
 name = "rust-samp-sdk"
-version = "3.6.0"
+version = "3.7.0"
 dependencies = [
  "amx-testvm",
  "bitflags 2.13.2",
