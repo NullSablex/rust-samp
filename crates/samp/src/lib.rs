@@ -120,8 +120,8 @@ pub use log;
 /// `on_load`/`on_tick`/etc, declare `impl SampPlugin for T { ... }`
 /// manually instead of using the derive.
 pub use samp_codegen::SampPlugin;
-pub use samp_sdk::exec_public;
 pub use samp_sdk::{args, call, cell, consts, error, exports, raw};
+pub use samp_sdk::{exec_public, omp_handler_fn};
 
 #[cfg(feature = "debug")]
 pub use samp_sdk::debug;

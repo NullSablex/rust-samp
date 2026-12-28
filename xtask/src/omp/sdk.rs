@@ -26,18 +26,24 @@ impl Abi {
 
 /// What the SDK's `CMakeLists.txt` defines for every consumer, the server
 /// included: they decide the quaternion's field order and which `string_view`
-/// and `span` the headers use.
-const DEFINES: [&str; 5] = [
+/// and `span` the headers use. The last two are what the server's
+/// `pawn-runtime` target exports to the Pawn component, for `amx/amx.h`.
+const DEFINES: [&str; 7] = [
     "-DGLM_FORCE_QUAT_DATA_WXYZ",
     "-DGLM_FORCE_SSE2",
     "-DNOMINMAX",
     "-Dnssv_CONFIG_SELECT_STRING_VIEW=nssv_STRING_VIEW_NONSTD",
     "-Dspan_CONFIG_SELECT_SPAN=span_SPAN_NONSTD",
+    "-DHAVE_STDINT_H",
+    "-DPAWN_CELL_SIZE=32",
 ];
 
 /// The headers to read and how to compile them for each ABI.
 pub struct Sdk {
     root: PathBuf,
+    /// The Pawn VM's headers (`amx/amx.h`), which `Pawn/pawn.hpp` includes
+    /// and the SDK does not ship: they come from the server's repository.
+    amx: PathBuf,
     xwin: PathBuf,
     /// Case-corrected links into the Windows headers: the SDK includes
     /// `Winsock2.h`, the kit ships `winsock2.h`, and the filesystem is
@@ -48,6 +54,7 @@ pub struct Sdk {
 impl Sdk {
     pub fn locate(sdk: Option<&Path>, xwin: Option<&Path>) -> Result<Self> {
         let root = find_sdk(sdk)?;
+        let amx = find_amx(&root)?;
         let xwin = find_xwin(xwin)?;
         let casefix = tempdir::Dir::new("omp-casefix")?;
         let target = xwin.join("sdk/include/um/winsock2.h");
@@ -57,6 +64,7 @@ impl Sdk {
         }
         Ok(Self {
             root,
+            amx,
             xwin,
             casefix,
         })
@@ -78,6 +86,9 @@ impl Sdk {
             lib.join("robin-hood-hashing/src/include"),
             lib.join("span-lite/include"),
             lib.join("string-view-lite/include"),
+            self.amx.clone(),
+            // `amx.h` includes `<sclinux.h>` on Linux.
+            self.amx.join("linux"),
         ] {
             flags.push(format!("-I{}", dir.display()));
         }
@@ -199,4 +210,22 @@ pub mod tempdir {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+}
+
+/// `OPENMP_AMX_INCLUDE`, or the Pawn sources beside the SDK in a checkout of
+/// the server (`open.mp/lib/pawn/source`, next to `open.mp-sdk`).
+fn find_amx(sdk: &Path) -> Result<PathBuf> {
+    let candidates = std::env::var_os("OPENMP_AMX_INCLUDE")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(sdk.parent().map(|p| p.join("open.mp/lib/pawn/source")));
+    for dir in candidates {
+        if dir.join("amx/amx.h").is_file() {
+            return Ok(dir);
+        }
+    }
+    bail!(
+        "amx/amx.h not found: Pawn/pawn.hpp needs the Pawn VM headers, which the SDK does not \
+         ship. Point OPENMP_AMX_INCLUDE at the `lib/pawn/source` folder of an open.mp checkout."
+    )
 }

@@ -179,6 +179,41 @@ pub unsafe fn indexed_event_handler_count<H>(
     )
 }
 
+/// Adds `DEFAULT` to a hand-written handler vtable: every entry doing what
+/// the C++ handler's own body does — nothing, or the `bool` it returns. A
+/// plugin then writes only the entries it needs:
+///
+/// ```ignore
+/// static VTABLE: VehicleHandlerVTable = VehicleHandlerVTable {
+///     on_vehicle_spawn: my_on_spawn,
+///     ..VehicleHandlerVTable::DEFAULT
+/// };
+/// ```
+///
+/// Each signature must match the vtable's field, or it does not compile.
+macro_rules! handler_defaults {
+    ($(
+        $name:ident for $handler:ident {
+            $($field:ident: fn($($arg:ty),* $(,)?) $(-> $ret:ty)? = $default:expr),* $(,)?
+        }
+    )*) => {$(
+        impl $name {
+            /// Every entry doing what the C++ handler's own body does.
+            pub const DEFAULT: Self = Self {
+                $($field: {
+                    #[cfg(not(target_env = "msvc"))]
+                    unsafe extern "C" fn f(_: *mut $handler, $(_: $arg),*) $(-> $ret)? { $default }
+                    #[cfg(target_env = "msvc")]
+                    unsafe extern "thiscall" fn f(_: *mut $handler, $(_: $arg),*) $(-> $ret)? { $default }
+                    f
+                }),*
+            };
+        }
+    )*};
+}
+
+pub(crate) use handler_defaults;
+
 /// Writes a handler: its vtable for both ABIs, the object the server calls
 /// through, and `DEFAULT`, a vtable whose every entry does what the C++
 /// handler's own body does — nothing, or return its literal. Override the

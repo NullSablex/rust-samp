@@ -617,3 +617,23 @@ this = "query"
 impl = "RakNetLegacyNetwork"
 library = "LegacyNetwork"
 subobject = "INetworkQueryExtension"
+
+[[interface]]
+class = "IPawnComponent"
+header = "Server/Components/Pawn/pawn.hpp"
+handle = "IPawnComponent"
+prefix = "pawn"
+module = "pawn"
+this = "pawn"
+impl = "PawnComponent"
+library = "Pawn"
+
+[[interface]]
+class = "IPawnScript"
+header = "Server/Components/Pawn/pawn.hpp"
+handle = "IPawnScript"
+prefix = "script"
+module = "pawn_script"
+this = "script"
+impl = "PawnScript"
+library = "Pawn"

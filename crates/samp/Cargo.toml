@@ -7,7 +7,6 @@ categories = ["external-ffi-bindings", "game-development", "api-bindings"]
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 edition.workspace = true
 rust-version.workspace = true

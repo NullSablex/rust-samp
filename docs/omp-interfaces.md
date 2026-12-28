@@ -30,6 +30,11 @@ server from **1.5.8** on. The SDK reads the running server's version at load
 - A method whose slot moved between releases (on MSVC, a new overload shifts
   its neighbours) is called at the slot of the running release.
 
+What 1.6.7 added: NPC vehicle position and rotation (`npc_vehicle_position`, `npc_set_vehicle_rotation`, ...),
+`player_is_leaving_spectator_mode`, `player_objects_editing_type`, and
+`player_object_attach_to_object_synced` (the `attachToObject` overload with
+rotation sync). On 1.5.8 they return their neutral value.
+
 `cargo xtask check-abi --generated --release 1.5.8` proves the oldest release
 against its official binaries, as plain `check-abi --generated` does the newest.
 
@@ -55,23 +60,31 @@ fn on_omp_ready(&mut self) {
 ```
 
 The handler is a vtable of plain functions. The calling convention differs per
-ABI — `extern "C"` under Itanium, `thiscall` under MSVC — so a macro that
-writes each handler twice is the tidy way:
+ABI — `extern "C"` under Itanium, `thiscall` under MSVC — and
+`samp::omp_handler_fn!` writes each function once for both. Every handler
+vtable has `DEFAULT`, whose entries do what the C++ handler's own bodies do
+(nothing, or return the same `bool`), so a plugin writes only the events it
+wants:
 
 ```rust
-macro_rules! handler {
-    (fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? $body:block) => {
-        #[cfg(not(target_env = "msvc"))]
-        unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
-        #[cfg(target_env = "msvc")]
-        unsafe extern "thiscall" fn $name($($arg: $ty),*) $(-> $ret)? $body
-    };
+use samp::omp::{IPlayer, PlayerConnectHandler, PlayerConnectHandlerVTable};
+
+samp::omp_handler_fn! {
+    fn on_connect(_this: *mut PlayerConnectHandler, player: *mut IPlayer) {
+        // ...
+    }
 }
+
+static PLAYER_CONNECT_VTABLE: PlayerConnectHandlerVTable = PlayerConnectHandlerVTable {
+    on_player_connect: on_connect,
+    ..PlayerConnectHandlerVTable::DEFAULT
+};
 ```
 
 All eleven groups are available: connect, spawn, stream, text, shot, change,
-damage, click, check, update, and the pool's own. `examples/counter` registers
-several of them.
+damage, click, check, update, and the pool's own; the vehicles component's
+handler too. `examples/omp-usage` is a short plugin built this way;
+`examples/counter` registers several more groups.
 
 ## Component events
 
@@ -84,9 +97,11 @@ handler's own bodies do, so a plugin writes only the events it wants:
 ```rust
 use samp::omp::{Component, ObjectHandler, ObjectHandlerVTable, IObjectsComponent};
 
-handler!(fn on_moved(_h: *mut ObjectHandler, object: *mut samp::omp::IObject) {
-    // the object reached the end of its move
-});
+samp::omp_handler_fn! {
+    fn on_moved(_h: *mut ObjectHandler, object: *mut samp::omp::IObject) {
+        // the object reached the end of its move
+    }
+}
 
 static VTABLE: ObjectHandlerVTable = ObjectHandlerVTable {
     on_moved,
@@ -172,6 +187,83 @@ unsafe { samp::omp::vehicle_set_params(vehicle, &params) };
 let now = unsafe { *samp::omp::vehicle_params(vehicle) };
 ```
 
+## Network
+
+`ICore` lists its networks; the legacy one (`network_network_type == 0`) is
+the RakNet layer SA-MP clients talk to. Its in/out dispatchers see every
+packet and RPC, and the query extension edits the rules the server list
+shows:
+
+```rust
+let networks = unsafe { omp::flat_set_entries(omp::core_networks(core)) };
+let legacy = networks.into_iter().find(|&n| unsafe { omp::network_network_type(n) } == 0);
+if let Some(network) = legacy {
+    let dispatcher = unsafe { omp::network_in_event_dispatcher(network) };
+    let handler = Box::leak(Box::new(omp::NetworkInHandler::new(&raw const NET_IN)));
+    unsafe { omp::add_event_handler(dispatcher, handler, omp::priority::DEFAULT) };
+
+    let query = unsafe { omp::extensions::network_query_extension(network) };
+    unsafe { omp::network_query_add_rule(query, StringView::of("my-rule"), StringView::of("on")) };
+}
+```
+
+A handler returning `false` drops the packet or RPC. To watch one id only, the
+per-id dispatchers (`network_per_rpc_in_event_dispatcher`,
+`network_per_packet_in_event_dispatcher` and their `out` pair) take a
+`SingleNetworkInHandler` / `SingleNetworkOutHandler` through
+`add_indexed_event_handler(dispatcher, handler, id, priority)`.
+`examples/omp-usage`
+counts both and publishes the totals as a query rule; it was checked with a
+real SA-MP 0.3.7 client on open.mp Linux and Windows.
+
+## Legacy configuration names
+
+`ILegacyConfigComponent` maps SA-MP `server.cfg` option names to open.mp
+config keys and back, as `Option<String>`:
+`legacy_config_config(component, StringView::of("maxplayers"))` gives the
+open.mp key, `legacy_config_legacy(component, StringView::of("max_players"))`
+the SA-MP name.
+
+## Pawn scripts
+
+`IPawnComponent` and `IPawnScript` are generated too. The component hands out
+the main script and the side scripts (filterscripts); a script gives its id,
+its `AMX*`, and can call any registered native by name:
+
+```rust
+use samp::omp::{self, Component, IPawnComponent, NativeParam, Span};
+
+let pawn = samp::plugin::omp_query::<Component<IPawnComponent>>()?.as_ptr();
+let main = unsafe { omp::pawn_main_script(pawn) };
+let side = unsafe { omp::pawn_side_scripts(pawn) };
+let side = side.map(|s| unsafe { s.as_slice() }).unwrap_or_default();
+
+let mut params = [NativeParam::int(playerid)];
+let connected = unsafe {
+    omp::script_call_native_array(main, c"IsPlayerConnected".as_ptr(), Span::of(&mut params))
+};
+```
+
+`NativeParam` has a constructor per by-value kind: `int`, `float`, `bool`,
+`string(&CStr)`, `int_array(&[i32])` and `float_array(&[f32])`. The server
+copies strings and arrays into the script's heap for the call, so they only
+need to outlive it. The `Ref*` kinds point at C++ `PawnRef<T>` objects and
+have no constructor.
+
+`pawn_script_for_amx(pawn, amx)` finds the script running an `AMX*`, such as
+the one `on_amx_load` receives.
+
+What the server imposes:
+
+- `CallNativeArray` looks the name up in the server's native registry, which
+  fills as each script registers its natives. Inside `on_amx_load` of the
+  first script it may not hold the native yet, and the call returns `0`.
+- `getScript(AMX*)` differs from its overload only by `const`, so it is not
+  generated; `pawn_script_for_amx` does the same through the main and side
+  scripts.
+- The component has no call to load or unload a script; filterscripts are
+  loaded through the console (`loadfs` / `unloadfs`).
+
 ## Generated wrappers
 
 Those functions are generated from the open.mp SDK headers by
@@ -201,7 +293,7 @@ The headers pass a few generic types, mirrored in `samp::omp::containers`:
 | C++ | Rust |
 | --- | --- |
 | `Pair<A, B>` | `Pair<A, B>` (`first`, `second`) |
-| `Span<T>` | `Span<T>` — build one with `Span::of(&mut slice)` |
+| `Span<T>` | `Span<T>` — build one with `Span::of(&mut slice)`, read a returned one with `as_slice()` |
 | `HybridString<N>` | `HybridString<N>` — `new(&str)` inline, `to_string_lossy()` |
 | `StaticArray<T, N>` | `[T; N]` |
 | `FlatPtrHashSet<T>`, `FlatHashSet<T*>` | `FlatSet<T>` — read with `flat_set_entries` |
@@ -237,6 +329,10 @@ if !dialogs.is_null() {
     let id = unsafe { samp::omp::player_dialogs_active_id(dialogs) };
 }
 ```
+
+Each extension's UID is exported beside its accessor (`PLAYER_DIALOGS_UID`,
+`PLAYER_CHECKPOINTS_UID`, ...) for `samp::omp::extension` itself; no UID needs
+copying from the headers.
 
 Components file that data with `addExtension`, in a map the virtual
 `getExtension` does not consult, so the accessor walks the map

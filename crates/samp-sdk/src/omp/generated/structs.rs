@@ -30,6 +30,24 @@ pub union ConsoleCommandSenderData1 {
 /// An anonymous union inside a mirrored struct.
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub union NativeParam1 {
+    /// `intValue`.
+    pub int_value: i32,
+    /// `floatValue`.
+    pub float_value: f32,
+    /// `boolValue`.
+    pub bool_value: bool,
+    /// `stringValue`.
+    pub string_value: *mut i8,
+    /// `refPtr`.
+    pub ref_ptr: *mut std::ffi::c_void,
+    /// `arrayPtr`.
+    pub array_ptr: *mut std::ffi::c_void,
+}
+
+/// An anonymous union inside a mirrored struct.
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub union ObjectMaterialData0 {
     /// `model`.
     pub model: i32,
@@ -297,6 +315,41 @@ const _: () = {
 };
 
 impl VirtualReturn for LegacyDBResult {
+    type Raw = Self;
+    fn from_raw(raw: Self) -> Self {
+        raw
+    }
+}
+
+/// `NativeParam` in `Server/Components/Pawn/pawn.hpp`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NativeParam {
+    /// `type`.
+    pub r#type: i32,
+    /// `(anonymous union)`.
+    pub u1: NativeParam1,
+    /// `arraySize`.
+    pub array_size: usize,
+}
+
+#[cfg(all(target_arch = "x86", target_os = "linux"))]
+const _: () = {
+    assert!(std::mem::size_of::<NativeParam>() == 12);
+    assert!(std::mem::offset_of!(NativeParam, r#type) == 0);
+    assert!(std::mem::offset_of!(NativeParam, u1) == 4);
+    assert!(std::mem::offset_of!(NativeParam, array_size) == 8);
+};
+
+#[cfg(all(target_arch = "x86", target_env = "msvc"))]
+const _: () = {
+    assert!(std::mem::size_of::<NativeParam>() == 12);
+    assert!(std::mem::offset_of!(NativeParam, r#type) == 0);
+    assert!(std::mem::offset_of!(NativeParam, u1) == 4);
+    assert!(std::mem::offset_of!(NativeParam, array_size) == 8);
+};
+
+impl VirtualReturn for NativeParam {
     type Raw = Self;
     fn from_raw(raw: Self) -> Self {
         raw
@@ -1625,6 +1678,140 @@ const _: () = {
 };
 
 impl VirtualReturn for WeaponSlotData {
+    type Raw = Self;
+    fn from_raw(raw: Self) -> Self {
+        raw
+    }
+}
+
+/// `tagAMX` in ``.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct tagAMX {
+    /// `base`.
+    pub base: *mut u8,
+    /// `data`.
+    pub data: *mut u8,
+    /// `callback`.
+    pub callback: *mut std::ffi::c_void,
+    /// `debug`.
+    pub debug: *mut std::ffi::c_void,
+    /// `cip`.
+    pub cip: i32,
+    /// `frm`.
+    pub frm: i32,
+    /// `hea`.
+    pub hea: i32,
+    /// `hlw`.
+    pub hlw: i32,
+    /// `stk`.
+    pub stk: i32,
+    /// `stp`.
+    pub stp: i32,
+    /// `flags`.
+    pub flags: i32,
+    /// `usertags`.
+    pub usertags: [i32; 4],
+    /// `userdata`.
+    pub userdata: [*mut std::ffi::c_void; 4],
+    /// `error`.
+    pub error: i32,
+    /// `paramcount`.
+    pub paramcount: i32,
+    /// `pri`.
+    pub pri: i32,
+    /// `alt`.
+    pub alt: i32,
+    /// `reset_stk`.
+    pub reset_stk: i32,
+    /// `reset_hea`.
+    pub reset_hea: i32,
+    /// `sysreq_d`.
+    pub sysreq_d: i32,
+}
+
+#[cfg(all(target_arch = "x86", target_os = "linux"))]
+const _: () = {
+    assert!(std::mem::size_of::<tagAMX>() == 104);
+    assert!(std::mem::offset_of!(tagAMX, base) == 0);
+    assert!(std::mem::offset_of!(tagAMX, data) == 4);
+    assert!(std::mem::offset_of!(tagAMX, callback) == 8);
+    assert!(std::mem::offset_of!(tagAMX, debug) == 12);
+    assert!(std::mem::offset_of!(tagAMX, cip) == 16);
+    assert!(std::mem::offset_of!(tagAMX, frm) == 20);
+    assert!(std::mem::offset_of!(tagAMX, hea) == 24);
+    assert!(std::mem::offset_of!(tagAMX, hlw) == 28);
+    assert!(std::mem::offset_of!(tagAMX, stk) == 32);
+    assert!(std::mem::offset_of!(tagAMX, stp) == 36);
+    assert!(std::mem::offset_of!(tagAMX, flags) == 40);
+    assert!(std::mem::offset_of!(tagAMX, usertags) == 44);
+    assert!(std::mem::offset_of!(tagAMX, userdata) == 60);
+    assert!(std::mem::offset_of!(tagAMX, error) == 76);
+    assert!(std::mem::offset_of!(tagAMX, paramcount) == 80);
+    assert!(std::mem::offset_of!(tagAMX, pri) == 84);
+    assert!(std::mem::offset_of!(tagAMX, alt) == 88);
+    assert!(std::mem::offset_of!(tagAMX, reset_stk) == 92);
+    assert!(std::mem::offset_of!(tagAMX, reset_hea) == 96);
+    assert!(std::mem::offset_of!(tagAMX, sysreq_d) == 100);
+};
+
+#[cfg(all(target_arch = "x86", target_env = "msvc"))]
+const _: () = {
+    assert!(std::mem::size_of::<tagAMX>() == 104);
+    assert!(std::mem::offset_of!(tagAMX, base) == 0);
+    assert!(std::mem::offset_of!(tagAMX, data) == 4);
+    assert!(std::mem::offset_of!(tagAMX, callback) == 8);
+    assert!(std::mem::offset_of!(tagAMX, debug) == 12);
+    assert!(std::mem::offset_of!(tagAMX, cip) == 16);
+    assert!(std::mem::offset_of!(tagAMX, frm) == 20);
+    assert!(std::mem::offset_of!(tagAMX, hea) == 24);
+    assert!(std::mem::offset_of!(tagAMX, hlw) == 28);
+    assert!(std::mem::offset_of!(tagAMX, stk) == 32);
+    assert!(std::mem::offset_of!(tagAMX, stp) == 36);
+    assert!(std::mem::offset_of!(tagAMX, flags) == 40);
+    assert!(std::mem::offset_of!(tagAMX, usertags) == 44);
+    assert!(std::mem::offset_of!(tagAMX, userdata) == 60);
+    assert!(std::mem::offset_of!(tagAMX, error) == 76);
+    assert!(std::mem::offset_of!(tagAMX, paramcount) == 80);
+    assert!(std::mem::offset_of!(tagAMX, pri) == 84);
+    assert!(std::mem::offset_of!(tagAMX, alt) == 88);
+    assert!(std::mem::offset_of!(tagAMX, reset_stk) == 92);
+    assert!(std::mem::offset_of!(tagAMX, reset_hea) == 96);
+    assert!(std::mem::offset_of!(tagAMX, sysreq_d) == 100);
+};
+
+impl VirtualReturn for tagAMX {
+    type Raw = Self;
+    fn from_raw(raw: Self) -> Self {
+        raw
+    }
+}
+
+/// `tagAMX_NATIVE_INFO` in ``.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct tagAMX_NATIVE_INFO {
+    /// `name`.
+    pub name: *mut i8,
+    /// `func`.
+    pub func: *mut std::ffi::c_void,
+}
+
+#[cfg(all(target_arch = "x86", target_os = "linux"))]
+const _: () = {
+    assert!(std::mem::size_of::<tagAMX_NATIVE_INFO>() == 8);
+    assert!(std::mem::offset_of!(tagAMX_NATIVE_INFO, name) == 0);
+    assert!(std::mem::offset_of!(tagAMX_NATIVE_INFO, func) == 4);
+};
+
+#[cfg(all(target_arch = "x86", target_env = "msvc"))]
+const _: () = {
+    assert!(std::mem::size_of::<tagAMX_NATIVE_INFO>() == 8);
+    assert!(std::mem::offset_of!(tagAMX_NATIVE_INFO, name) == 0);
+    assert!(std::mem::offset_of!(tagAMX_NATIVE_INFO, func) == 4);
+};
+
+impl VirtualReturn for tagAMX_NATIVE_INFO {
     type Raw = Self;
     fn from_raw(raw: Self) -> Self {
         raw

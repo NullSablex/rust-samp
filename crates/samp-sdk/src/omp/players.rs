@@ -790,3 +790,54 @@ mod tests {
         assert_eq!(DisconnectReason::from_raw(99), DisconnectReason::Custom);
     }
 }
+
+crate::omp::dispatch::handler_defaults! {
+    PlayerConnectHandlerVTable for PlayerConnectHandler {
+        on_incoming_connection: fn(*mut IPlayer, StringView, u16) = (),
+        on_player_connect: fn(*mut IPlayer) = (),
+        on_player_disconnect: fn(*mut IPlayer, i32) = (),
+        on_player_client_init: fn(*mut IPlayer) = (),
+    }
+    PlayerSpawnHandlerVTable for PlayerSpawnHandler {
+        on_player_request_spawn: fn(*mut IPlayer) -> bool = true,
+        on_player_spawn: fn(*mut IPlayer) = (),
+    }
+    PlayerTextHandlerVTable for PlayerTextHandler {
+        on_player_text: fn(*mut IPlayer, StringView) -> bool = true,
+        on_player_command_text: fn(*mut IPlayer, StringView) -> bool = false,
+    }
+    PlayerDamageHandlerVTable for PlayerDamageHandler {
+        on_player_death: fn(*mut IPlayer, *mut IPlayer, i32) = (),
+        on_player_take_damage: fn(*mut IPlayer, *mut IPlayer, f32, u32, i32) = (),
+        on_player_give_damage: fn(*mut IPlayer, *mut IPlayer, f32, u32, i32) = (),
+    }
+    PlayerStreamHandlerVTable for PlayerStreamHandler {
+        on_player_stream_in: fn(*mut IPlayer, *mut IPlayer) = (),
+        on_player_stream_out: fn(*mut IPlayer, *mut IPlayer) = (),
+    }
+    PlayerShotHandlerVTable for PlayerShotHandler {
+        on_player_shot_missed: fn(*mut IPlayer, *const PlayerBulletData) -> bool = true,
+        on_player_shot_player: fn(*mut IPlayer, *mut IPlayer, *const PlayerBulletData) -> bool = true,
+        on_player_shot_vehicle: fn(*mut IPlayer, *mut IVehicle, *const PlayerBulletData) -> bool = true,
+        on_player_shot_object: fn(*mut IPlayer, *mut IObject, *const PlayerBulletData) -> bool = true,
+        on_player_shot_player_object:
+            fn(*mut IPlayer, *mut IPlayerObject, *const PlayerBulletData) -> bool = true,
+    }
+    PlayerChangeHandlerVTable for PlayerChangeHandler {
+        on_player_score_change: fn(*mut IPlayer, i32) = (),
+        on_player_name_change: fn(*mut IPlayer, StringView) = (),
+        on_player_interior_change: fn(*mut IPlayer, u32, u32) = (),
+        on_player_state_change: fn(*mut IPlayer, i32, i32) = (),
+        on_player_key_state_change: fn(*mut IPlayer, u32, u32) = (),
+    }
+    PlayerClickHandlerVTable for PlayerClickHandler {
+        on_player_click_map: fn(*mut IPlayer, Vector3) = (),
+        on_player_click_player: fn(*mut IPlayer, *mut IPlayer, i32) = (),
+    }
+    PlayerCheckHandlerVTable for PlayerCheckHandler {
+        on_client_check_response: fn(*mut IPlayer, i32, i32, i32) = (),
+    }
+    PlayerUpdateHandlerVTable for PlayerUpdateHandler {
+        on_player_update: fn(*mut IPlayer, i64) -> bool = true,
+    }
+}

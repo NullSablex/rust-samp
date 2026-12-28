@@ -113,7 +113,10 @@ impl ArgBytes {
     pub fn of(&self, signature: &str) -> usize {
         let head = &signature[..signature.find('(').unwrap_or(signature.len())];
         let ret = unqualified(head.rsplit_once(' ').map_or(head, |(ret, _)| ret));
-        let mut total = if self.by_pointer.contains(&ret) || ret.starts_with("Pair<") {
+        let mut total = if self.by_pointer.contains(&ret)
+            || ret.starts_with("Pair<")
+            || ret.starts_with("Span<")
+        {
             4
         } else {
             0
@@ -182,6 +185,16 @@ mod tests {
         );
         assert_eq!(bytes.of("Pair<int, int> IVehicle::getColour()"), 4);
     }
+    #[test]
+    fn a_span_returned_by_value_comes_through_a_hidden_pointer() {
+        let bytes = ArgBytes::new(&HashMap::new());
+        // `IPawnComponent::sideScripts`: `ret 4` in the official Pawn.dll.
+        assert_eq!(
+            bytes.of("const Span<IPawnScript *> IPawnComponent::sideScripts()"),
+            4
+        );
+    }
+
 
     #[test]
     fn msvc_names_compare_like_itanium_ones() {

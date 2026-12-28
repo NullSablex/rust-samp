@@ -266,3 +266,22 @@ mod tests {
         assert!(vehicle.is_null());
     }
 }
+
+crate::omp::dispatch::handler_defaults! {
+    VehicleHandlerVTable for VehicleHandler {
+        on_vehicle_stream_in: fn(*mut IVehicle, *mut u8) = (),
+        on_vehicle_stream_out: fn(*mut IVehicle, *mut u8) = (),
+        on_vehicle_death: fn(*mut IVehicle, *mut u8) = (),
+        on_player_enter_vehicle: fn(*mut u8, *mut IVehicle, bool) = (),
+        on_player_exit_vehicle: fn(*mut u8, *mut IVehicle) = (),
+        on_vehicle_damage_status_update: fn(*mut IVehicle, *mut u8) = (),
+        on_vehicle_paint_job: fn(*mut u8, *mut IVehicle, i32) -> bool = true,
+        on_vehicle_mod: fn(*mut u8, *mut IVehicle, i32) -> bool = true,
+        on_vehicle_respray: fn(*mut u8, *mut IVehicle, i32, i32) -> bool = true,
+        on_enter_exit_mod_shop: fn(*mut u8, bool, i32) = (),
+        on_vehicle_spawn: fn(*mut IVehicle) = (),
+        on_unoccupied_vehicle_update: fn(*mut IVehicle, *mut u8, *const u8) -> bool = true,
+        on_trailer_update: fn(*mut u8, *mut IVehicle) -> bool = true,
+        on_vehicle_siren_state_change: fn(*mut u8, *mut IVehicle, u8) -> bool = true,
+    }
+}

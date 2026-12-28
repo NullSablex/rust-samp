@@ -10,6 +10,7 @@ at the repository root produces every artefact.
 | [`counter`](counter/)   | Stateful plugin with the unified tick. `Ref<i32>`, full constructor block, `fern`.   | [`examples/counter/`](counter/)|
 | [`advanced`](advanced/) | Memcache client. Custom `AmxCell`, `encoding` feature, layered `fern` dispatch.      | [`examples/advanced/`](advanced/)|
 | [`sink-demo`](sink-demo/) | External log sink: Sentry integration through the `Sink` trait.                    | [`examples/sink-demo/`](sink-demo/)|
+| [`omp-usage`](omp-usage/) | open.mp component using only `samp::omp`: player and network handlers, a query rule, Pawn scripts. | [`examples/omp-usage/`](omp-usage/)|
 | [`omp-showcase`](omp-showcase/) | Test harness for the generated open.mp wrappers: entities, an NPC, set/get round trips. | [`examples/omp-showcase/`](omp-showcase/)|
 
 Each example folder ships its own `README.md` covering the natives

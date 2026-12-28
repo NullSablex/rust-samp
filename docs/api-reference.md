@@ -295,6 +295,18 @@ exec_public!(amx, "PublicName", text => string);    // Rust string
 exec_public!(amx, "PublicName", &vec => array);     // Rust slice
 ```
 
+### `omp_handler_fn!`
+
+Writes open.mp handler functions once for both ABIs: `extern "C"` under
+Itanium, `thiscall` under MSVC. Pair it with a handler vtable's `DEFAULT`
+([guide](omp-interfaces.md#player-events)).
+
+```rust
+samp::omp_handler_fn! {
+    fn on_connect(_this: *mut PlayerConnectHandler, player: *mut IPlayer) { /* ... */ }
+}
+```
+
 ## Module map
 
 | Path                | Contents                                                                |

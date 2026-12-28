@@ -95,3 +95,43 @@ macro_rules! exec_public {
         }
     };
 }
+
+/// Defines a function the open.mp server calls through a vtable — an event
+/// handler entry, a timer callback — with the platform's calling convention:
+/// `extern "C"` under the Itanium ABI (Linux), `extern "thiscall"` under MSVC
+/// (Windows), where `this` travels in `ECX`.
+///
+/// Every handler a plugin implements needs both. Writing one by hand for each
+/// platform is how a handler ends up compiled with the wrong convention for
+/// one of them, which fails only on that server.
+///
+/// ```rust,no_run
+/// # #[cfg(not(feature = "samp-only"))]
+/// # mod handlers {
+/// use samp_sdk::omp::{IPlayer, PlayerConnectHandler, PlayerConnectHandlerVTable};
+///
+/// samp_sdk::omp_handler_fn! {
+///     fn on_connect(_this: *mut PlayerConnectHandler, player: *mut IPlayer) {
+///         let _ = player; // ...
+///     }
+/// }
+/// # }
+/// ```
+///
+/// The first argument is the handler object (`this`); the rest are the C++
+/// method's. Attributes and a `pub` visibility are kept.
+#[macro_export]
+macro_rules! omp_handler_fn {
+    ($(
+        $(#[$meta:meta])*
+        $vis:vis fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block
+    )*) => {$(
+        $(#[$meta])*
+        #[cfg(not(target_env = "msvc"))]
+        $vis unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
+
+        $(#[$meta])*
+        #[cfg(target_env = "msvc")]
+        $vis unsafe extern "thiscall" fn $name($($arg: $ty),*) $(-> $ret)? $body
+    )*};
+}

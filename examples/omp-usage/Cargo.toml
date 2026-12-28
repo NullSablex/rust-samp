@@ -1,0 +1,15 @@
+[package]
+name = "omp-usage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+samp = { package = "rust-samp", path = "../../crates/samp" }
+log = "0.4"
+
+[package.metadata.samp]
+uid = "0xbf036805d9526ade"

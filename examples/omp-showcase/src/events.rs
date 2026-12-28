@@ -34,14 +34,7 @@ pub static OPTIONS_SEEN: AtomicU32 = AtomicU32::new(0);
 /// Times the counted timer fired.
 pub static TIMER_FIRES: AtomicU32 = AtomicU32::new(0);
 
-macro_rules! callback {
-    (fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
-        #[cfg(not(target_env = "msvc"))]
-        unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
-        #[cfg(target_env = "msvc")]
-        unsafe extern "thiscall" fn $name($($arg: $ty),*) $(-> $ret)? $body
-    };
-}
+use samp::omp_handler_fn as callback;
 
 callback!(
     fn npc_create(_h: *mut NPCHandler, _npc: *mut omp::INPC) {

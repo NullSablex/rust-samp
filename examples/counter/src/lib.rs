@@ -529,21 +529,12 @@ mod omp_players {
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// The server calls these through a vtable, so the calling convention is
-    /// the platform's: `extern "C"` under the Itanium ABI, `thiscall` under
-    /// MSVC. The macro writes each handler once for both.
-    macro_rules! handler {
-        (fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
-            #[cfg(not(target_env = "msvc"))]
-            pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
-
-            #[cfg(target_env = "msvc")]
-            pub unsafe extern "thiscall" fn $name($($arg: $ty),*) $(-> $ret)? $body
-        };
-    }
+    // The server calls these through a vtable, so the calling convention is
+    // the platform's: `omp_handler_fn!` writes each one for both ABIs.
+    use samp::omp_handler_fn as handler;
 
     handler!(
-        fn on_incoming(
+        pub fn on_incoming(
             _this: *mut PlayerConnectHandler,
             _player: *mut IPlayer,
             _ip: StringView,
@@ -553,7 +544,7 @@ mod omp_players {
     );
 
     handler!(
-        fn on_connect(_this: *mut PlayerConnectHandler, player: *mut IPlayer) {
+        pub fn on_connect(_this: *mut PlayerConnectHandler, player: *mut IPlayer) {
             // Reading from the IPlayer the server just handed us: the name
             // comes back as a StringView through a hidden pointer on both ABIs.
             let is_bot = unsafe { samp::omp::player_is_bot(player) };
@@ -567,7 +558,7 @@ mod omp_players {
     );
 
     handler!(
-        fn on_disconnect(_this: *mut PlayerConnectHandler, _player: *mut IPlayer, reason: i32) {
+        pub fn on_disconnect(_this: *mut PlayerConnectHandler, _player: *mut IPlayer, reason: i32) {
             info!(
                 "[omp-event] onPlayerDisconnect: {:?}",
                 DisconnectReason::from_raw(reason)
@@ -576,17 +567,17 @@ mod omp_players {
     );
 
     handler!(
-        fn on_client_init(_this: *mut PlayerConnectHandler, _player: *mut IPlayer) {}
+        pub fn on_client_init(_this: *mut PlayerConnectHandler, _player: *mut IPlayer) {}
     );
 
     handler!(
-        fn on_request_spawn(_this: *mut PlayerSpawnHandler, _player: *mut IPlayer) -> bool {
+        pub fn on_request_spawn(_this: *mut PlayerSpawnHandler, _player: *mut IPlayer) -> bool {
             true // allow
         }
     );
 
     handler!(
-        fn on_spawn(_this: *mut PlayerSpawnHandler, player: *mut IPlayer) {
+        pub fn on_spawn(_this: *mut PlayerSpawnHandler, player: *mut IPlayer) {
             // Acting on the player, not just observing.
             let health = unsafe { samp::omp::player_health(player) };
             unsafe {
@@ -601,7 +592,7 @@ mod omp_players {
     );
 
     handler!(
-        fn on_text(
+        pub fn on_text(
             _this: *mut PlayerTextHandler,
             _player: *mut IPlayer,
             message: StringView,
@@ -612,7 +603,7 @@ mod omp_players {
     );
 
     handler!(
-        fn on_command_text(
+        pub fn on_command_text(
             _this: *mut PlayerTextHandler,
             _player: *mut IPlayer,
             _message: StringView,
@@ -622,7 +613,7 @@ mod omp_players {
     );
 
     handler!(
-        fn on_update(_this: *mut PlayerUpdateHandler, player: *mut IPlayer, _now: i64) -> bool {
+        pub fn on_update(_this: *mut PlayerUpdateHandler, player: *mut IPlayer, _now: i64) -> bool {
             // Fires for every player on every tick, so it only reports once.
             // The first tick writes the health, the next one reads it back:
             // the server resets health right after a spawn, so a write checked
@@ -658,12 +649,8 @@ mod omp_players {
                     // The per-player extension map: data a component
                     // attached with addExtension, which the virtual
                     // getExtension does not report.
-                    const CHECKPOINT_DATA_UID: u64 = 0xbc07_576a_a359_1a66;
-                    const DIALOG_DATA_UID: u64 = 0xbc03_376a_a359_1a11;
-                    let checkpoints =
-                        unsafe { samp::omp::extension(player.cast::<u8>(), CHECKPOINT_DATA_UID) };
-                    let dialogs =
-                        unsafe { samp::omp::extension(player.cast::<u8>(), DIALOG_DATA_UID) };
+                    let checkpoints = unsafe { samp::omp::player_checkpoints(player) };
+                    let dialogs = unsafe { samp::omp::player_dialogs(player) };
                     info!(
                         "[omp-event] extensions: checkpoints={} dialogs={}",
                         !checkpoints.is_null(),
@@ -729,98 +716,16 @@ mod omp_vehicles {
     use log::info;
     use samp::omp::{IVehicle, VehicleHandler, VehicleHandlerVTable};
 
-    macro_rules! vh {
-        (fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
-            #[cfg(not(target_env = "msvc"))]
-            unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
-            #[cfg(target_env = "msvc")]
-            unsafe extern "thiscall" fn $name($($arg: $ty),*) $(-> $ret)? $body
-        };
-    }
-
-    vh!(
-        fn stream_in(_t: *mut VehicleHandler, _v: *mut IVehicle, _p: *mut u8) {}
-    );
-    vh!(
-        fn stream_out(_t: *mut VehicleHandler, _v: *mut IVehicle, _p: *mut u8) {}
-    );
-    vh!(
-        fn death(_t: *mut VehicleHandler, _v: *mut IVehicle, _p: *mut u8) {}
-    );
-    vh!(
-        fn enter(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle, _passenger: bool) {}
-    );
-    vh!(
-        fn exit(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle) {}
-    );
-    vh!(
-        fn damage_status(_t: *mut VehicleHandler, _v: *mut IVehicle, _p: *mut u8) {}
-    );
-    vh!(
-        fn paint_job(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle, _j: i32) -> bool {
-            true
-        }
-    );
-    vh!(
-        fn modification(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle, _c: i32) -> bool {
-            true
-        }
-    );
-    vh!(
-        fn respray(
-            _t: *mut VehicleHandler,
-            _p: *mut u8,
-            _v: *mut IVehicle,
-            _c1: i32,
-            _c2: i32,
-        ) -> bool {
-            true
-        }
-    );
-    vh!(
-        fn mod_shop(_t: *mut VehicleHandler, _p: *mut u8, _enter: bool, _interior: i32) {}
-    );
-    vh!(
+    samp::omp_handler_fn!(
         fn spawn(_t: *mut VehicleHandler, _v: *mut IVehicle) {
             info!("[omp-event] onVehicleSpawn straight from the server");
         }
     );
-    vh!(
-        fn unoccupied(
-            _t: *mut VehicleHandler,
-            _v: *mut IVehicle,
-            _p: *mut u8,
-            _d: *const u8,
-        ) -> bool {
-            true
-        }
-    );
-    vh!(
-        fn trailer(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle) -> bool {
-            true
-        }
-    );
-    vh!(
-        fn siren(_t: *mut VehicleHandler, _p: *mut u8, _v: *mut IVehicle, _s: u8) -> bool {
-            true
-        }
-    );
 
+    /// Only the spawn is handled; every other entry keeps the C++ default.
     pub static VTABLE: VehicleHandlerVTable = VehicleHandlerVTable {
-        on_vehicle_stream_in: stream_in,
-        on_vehicle_stream_out: stream_out,
-        on_vehicle_death: death,
-        on_player_enter_vehicle: enter,
-        on_player_exit_vehicle: exit,
-        on_vehicle_damage_status_update: damage_status,
-        on_vehicle_paint_job: paint_job,
-        on_vehicle_mod: modification,
-        on_vehicle_respray: respray,
-        on_enter_exit_mod_shop: mod_shop,
         on_vehicle_spawn: spawn,
-        on_unoccupied_vehicle_update: unoccupied,
-        on_trailer_update: trailer,
-        on_vehicle_siren_state_change: siren,
+        ..VehicleHandlerVTable::DEFAULT
     };
 }
 

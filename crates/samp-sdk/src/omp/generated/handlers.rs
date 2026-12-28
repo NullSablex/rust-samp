@@ -195,6 +195,16 @@ event_handler! {
 }
 
 event_handler! {
+    /// `PawnEventHandler` in `Server/Components/Pawn/pawn.hpp`.
+    PawnHandlerVTable for PawnHandler {
+        /// `void onAmxLoad(IPawnScript &)`.
+        on_amx_load: fn(*mut IPawnScript),
+        /// `void onAmxUnload(IPawnScript &)`.
+        on_amx_unload: fn(*mut IPawnScript),
+    }
+}
+
+event_handler! {
     /// `PickupEventHandler` in `Server/Components/Pickups/pickups.hpp`.
     PickupHandlerVTable for PickupHandler {
         /// `void onPlayerPickUpPickup(IPlayer &, IPickup &)`.

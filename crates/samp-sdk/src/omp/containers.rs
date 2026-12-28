@@ -44,6 +44,21 @@ impl<T> Span<T> {
             size: items.len(),
         }
     }
+
+    /// The elements a span the server returned points at; empty when `data`
+    /// is null.
+    ///
+    /// # Safety
+    ///
+    /// `data` must point at `size` initialised elements that stay alive and
+    /// unchanged while the slice is used.
+    #[must_use]
+    pub unsafe fn as_slice<'a>(&self) -> &'a [T] {
+        if self.data.is_null() || self.size == 0 {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(self.data, self.size) }
+    }
 }
 
 /// `HybridStringDynamicStorage` — where a [`HybridString`] too long for its
@@ -243,6 +258,18 @@ pub unsafe fn flat_set_entries<T>(set: *const FlatSet<T>) -> Vec<*mut T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_reads_back_its_elements_and_a_null_one_is_empty() {
+        let mut items = [1u32, 2, 3];
+        let span = Span::of(&mut items);
+        assert_eq!(unsafe { span.as_slice() }, &[1, 2, 3]);
+        let null = Span::<u32> {
+            data: std::ptr::null_mut(),
+            size: 4,
+        };
+        assert!(unsafe { null.as_slice() }.is_empty());
+    }
 
     // The layouts clang gives are i686 ones: pointers are four bytes there.
     #[cfg(target_arch = "x86")]

@@ -24,6 +24,7 @@ use crate::raw::types::AMX;
 
 use super::events::PawnEventHandler;
 use super::types::UID;
+use super::vtable::{opaque, vtable_slot_ptr};
 
 /// Number of AMX functions exported by `IPawnComponent` (`NUM_AMX_FUNCS` in the SDK).
 pub const NUM_AMX_FUNCS: usize = 52;
@@ -210,31 +211,35 @@ pub type AmxFunctionTable = [*mut (); NUM_AMX_FUNCS];
 // Methods [0..56] are opaque; [57] is GetAMX().
 // Index 57 is identical on Itanium and MSVC (no virtual destructor = no shift).
 
-/// Opaque handle for the server's `IPawnScript*`.
-#[repr(C)]
-pub struct IPawnScript {
-    vtable: *const IPawnScriptVTable,
+opaque! {
+    /// Opaque handle for the server's `IPawnScript*`.
+    pub IPawnScript;
 }
 
-// IPawnScript does not declare a virtual destructor — identical layout on
-// Itanium and MSVC. Slot [57] is GetAMX(); only the calling convention differs.
+/// `IPawnScript::GetAMX()`: slot [57] on both ABIs, the interface having no
+/// virtual destructor to shift it.
+const SLOT_PAWN_SCRIPT_GET_AMX: usize = 57;
+
 #[cfg(not(target_env = "msvc"))]
 type GetAmxFn = unsafe extern "C" fn(*mut IPawnScript) -> *mut AMX;
 #[cfg(target_env = "msvc")]
 type GetAmxFn = unsafe extern "thiscall" fn(*mut IPawnScript) -> *mut AMX;
 
-#[repr(C)]
-struct IPawnScriptVTable {
-    _prefix: [*const (); 57],
-    get_amx: GetAmxFn,
-}
-
-/// Extracts the `AMX*` pointer from an `IPawnScript*`.
+/// Extracts the `AMX*` pointer from an `IPawnScript*`; null when the script,
+/// its vtable or the slot is null.
 ///
 /// # Safety
-/// `script` must be a valid pointer to an Open Multiplayer server `IPawnScript`.
+/// `script` must be null or a valid pointer to an Open Multiplayer server
+/// `IPawnScript`.
 pub unsafe fn get_amx_from_script(script: *mut IPawnScript) -> *mut AMX {
-    unsafe { ((*(*script).vtable).get_amx)(script) }
+    match unsafe { vtable_slot_ptr(script.cast(), SLOT_PAWN_SCRIPT_GET_AMX) } {
+        Some(f_ptr) => {
+            // SAFETY: the slot holds `GetAMX`, of this signature on this ABI.
+            let call: GetAmxFn = unsafe { std::mem::transmute(f_ptr) };
+            unsafe { call(script) }
+        }
+        None => std::ptr::null_mut(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -385,6 +390,118 @@ impl PawnComponent {
     }
 }
 
+/// `NativeParam::Type`, the kinds of argument `CallNativeArray` takes. The
+/// `Ref*` kinds point at C++ `PawnRef<T>` objects, which Rust cannot build,
+/// so only the by-value kinds have constructors.
+pub mod native_param_type {
+    pub const INT: i32 = 0;
+    pub const FLOAT: i32 = 1;
+    pub const BOOL: i32 = 2;
+    pub const STRING: i32 = 3;
+    pub const ARRAY_INT: i32 = 4;
+    pub const ARRAY_FLOAT: i32 = 5;
+}
+
+use super::generated::{NativeParam, NativeParam1};
+
+impl NativeParam {
+    fn with(r#type: i32, u1: NativeParam1, array_size: usize) -> Self {
+        Self {
+            r#type,
+            u1,
+            array_size,
+        }
+    }
+
+    /// An `int` argument.
+    #[must_use]
+    pub fn int(value: i32) -> Self {
+        Self::with(native_param_type::INT, NativeParam1 { int_value: value }, 0)
+    }
+
+    /// A `Float` argument.
+    #[must_use]
+    pub fn float(value: f32) -> Self {
+        Self::with(
+            native_param_type::FLOAT,
+            NativeParam1 { float_value: value },
+            0,
+        )
+    }
+
+    /// A `bool` argument.
+    #[must_use]
+    pub fn bool(value: bool) -> Self {
+        Self::with(
+            native_param_type::BOOL,
+            NativeParam1 { bool_value: value },
+            0,
+        )
+    }
+
+    /// A string argument. The server copies it into the script's heap during
+    /// the call, so `value` must outlive the call, not more.
+    #[must_use]
+    pub fn string(value: &std::ffi::CStr) -> Self {
+        Self::with(
+            native_param_type::STRING,
+            NativeParam1 {
+                string_value: value.as_ptr().cast_mut(),
+            },
+            0,
+        )
+    }
+
+    /// An array of `int`, copied in for the call; `values` must outlive it.
+    #[must_use]
+    pub fn int_array(values: &[i32]) -> Self {
+        Self::with(
+            native_param_type::ARRAY_INT,
+            NativeParam1 {
+                array_ptr: values.as_ptr().cast_mut().cast(),
+            },
+            values.len(),
+        )
+    }
+
+    /// An array of `Float`, copied in for the call; `values` must outlive it.
+    #[must_use]
+    pub fn float_array(values: &[f32]) -> Self {
+        Self::with(
+            native_param_type::ARRAY_FLOAT,
+            NativeParam1 {
+                array_ptr: values.as_ptr().cast_mut().cast(),
+            },
+            values.len(),
+        )
+    }
+}
+
+/// The script running `amx`, among the main and side scripts — what
+/// `IPawnComponent::getScript(AMX*)` gives, which differs from its overload
+/// only by `const` and is not generated. Null when no script matches.
+///
+/// # Safety
+///
+/// `pawn` must be null or a live `IPawnComponent*`.
+pub unsafe fn pawn_script_for_amx(
+    pawn: *mut super::generated::IPawnComponent,
+    amx: *mut AMX,
+) -> *mut IPawnScript {
+    if pawn.is_null() || amx.is_null() {
+        return std::ptr::null_mut();
+    }
+    let main = unsafe { super::generated::pawn_main_script(pawn) };
+    let side = unsafe { super::generated::pawn_side_scripts(pawn) };
+    // SAFETY: the span is the server's live list of side scripts.
+    let side = side.map_or(&[][..], |s| unsafe { s.as_slice() });
+    std::iter::once(main)
+        .chain(side.iter().copied())
+        .filter(|s| !s.is_null())
+        .find(|&s| unsafe { super::generated::script_get_amx(s) }.cast::<AMX>() == amx)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,6 +516,34 @@ mod tests {
         // Value derived from the Open Multiplayer SDK (PawnComponent_UID).
         // If it changes, the vtable indices and the entire Open Multiplayer integration break.
         assert_eq!(PAWN_COMPONENT_UID, 0x7890_6cd9_f19c_36a6);
+    }
+
+    #[test]
+    fn native_params_carry_their_kind_and_value() {
+        let p = NativeParam::int(-7);
+        assert_eq!(
+            (p.r#type, unsafe { p.u1.int_value }, p.array_size),
+            (0, -7, 0)
+        );
+        let p = NativeParam::float(1.5);
+        assert_eq!((p.r#type, unsafe { p.u1.float_value }), (1, 1.5));
+        assert_eq!(NativeParam::bool(true).r#type, 2);
+        let s = c"hi";
+        let p = NativeParam::string(s);
+        assert_eq!(
+            (p.r#type, unsafe { p.u1.string_value }.cast_const()),
+            (3, s.as_ptr())
+        );
+        let a = [1, 2, 3];
+        let p = NativeParam::int_array(&a);
+        assert_eq!((p.r#type, p.array_size), (4, 3));
+        assert_eq!(NativeParam::float_array(&[0.5]).r#type, 5);
+    }
+
+    #[test]
+    fn no_script_for_a_null_component_or_amx() {
+        let amx = std::ptr::NonNull::<AMX>::dangling().as_ptr();
+        assert!(unsafe { pawn_script_for_amx(std::ptr::null_mut(), amx) }.is_null());
     }
 
     #[test]
