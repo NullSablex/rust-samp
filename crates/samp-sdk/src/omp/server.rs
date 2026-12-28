@@ -446,7 +446,7 @@ impl NativeParam {
         Self::with(
             native_param_type::STRING,
             NativeParam1 {
-                string_value: value.as_ptr().cast_mut(),
+                string_value: value.as_ptr().cast_mut().cast(),
             },
             0,
         )

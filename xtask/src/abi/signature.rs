@@ -195,7 +195,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn msvc_names_compare_like_itanium_ones() {
         assert!(same_params(
